@@ -1,11 +1,12 @@
 <script lang="ts">
   import { RefreshCw, Star, X } from '@lucide/svelte';
+  import { untrack } from 'svelte';
   import { api, isProductLink, message, type Item, type Metadata } from '#lib/stash.ts';
   import Button from './ui/Button.svelte';
 
   type Initial = Partial<Pick<Item, 'title' | 'url' | 'image_url' | 'price_cents' | 'notes' | 'tags' | 'is_favorite' | 'sort_order'>>;
-  let { initial, endpoint, editing, saved, cancel }:
-    { initial: Initial; endpoint: string; editing: boolean; saved: () => void | Promise<void>; cancel: () => void } = $props();
+  let { initial, endpoint, editing, position = 1, saved, cancel }:
+    { initial: Initial; endpoint: string; editing: boolean; position?: number; saved: () => void | Promise<void>; cancel: () => void } = $props();
 
   // The parent keys the editor by item or quick-add action so each draft starts fresh.
   const draft = $state({
@@ -28,6 +29,7 @@
   let warning = $state('');
   let scraping = $state(false);
   let saving = $state(false);
+  let listPosition = $state(untrack(() => position));
 
   function addTag() {
     const tag = tagText.trim();
@@ -73,7 +75,7 @@
     try {
       await api(endpoint, editing ? 'PATCH' : 'POST', {
         title: draft.title, url: draft.url, image_url: draft.image_url, notes: draft.notes,
-        tags: draft.tags, is_favorite: draft.is_favorite, sort_order: draft.sort_order ?? 0,
+        tags: draft.tags, is_favorite: draft.is_favorite, position: listPosition,
         price_cents: draft.price == null ? null : Math.round(draft.price * 100)
       });
       await saved();
@@ -98,7 +100,7 @@
   <label class="field">Image URL<input type="url" bind:value={draft.image_url} placeholder="https://…" maxlength="4096" /></label>
   <div class="form-grid">
     <label class="field">Price ($)<input type="number" min="0" step="0.01" bind:value={draft.price} placeholder="0.00" /></label>
-    <label class="field">Sort order<input type="number" step="1" bind:value={draft.sort_order} /></label>
+    <label class="field">Position in list<input type="number" min="1" step="1" required bind:value={listPosition} /><span class="muted">1 appears first. Top Picks are listed before other items.</span></label>
   </div>
   <label class="field">Notes<textarea rows="3" bind:value={draft.notes} maxlength="4000" placeholder="Size, color, or anything helpful"></textarea></label>
   <div class="field">

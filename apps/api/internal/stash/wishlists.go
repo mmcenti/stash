@@ -257,6 +257,36 @@ type itemInput struct {
 	Tags       *[]string       `json:"tags"`
 	IsFavorite *bool           `json:"is_favorite"`
 	SortOrder  *int64          `json:"sort_order"`
+	Position   *int            `json:"position"`
+}
+
+// placeItem assigns consecutive sort values within the item's Top Pick group.
+func placeItem(r *http.Request, tx *sql.Tx, q *stashdb.Queries, item stashdb.Item, position int) error {
+	items, err := q.OwnerItems(r.Context(), item.WishlistID)
+	if err != nil {
+		return err
+	}
+	group := make([]stashdb.Item, 0, len(items))
+	for _, other := range items {
+		if other.ID != item.ID && other.IsFavorite == item.IsFavorite {
+			group = append(group, other)
+		}
+	}
+	if position < 1 {
+		position = 1
+	}
+	if position > len(group)+1 {
+		position = len(group) + 1
+	}
+	group = append(group, stashdb.Item{})
+	copy(group[position:], group[position-1:])
+	group[position-1] = item
+	for i, entry := range group {
+		if _, err := tx.ExecContext(r.Context(), `UPDATE items SET sort_order = ? WHERE id = ?`, i+1, entry.ID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func webURL(raw string) (*url.URL, error) {
@@ -355,6 +385,9 @@ func (a *App) addItem(w http.ResponseWriter, r *http.Request) {
 	item, err = q.AddItem(ctx, stashdb.AddItemParams{ID: uuid.NewString(), WishlistID: list.ID, Title: item.Title,
 		Url: item.Url, ImageUrl: item.ImageUrl, PriceCents: item.PriceCents, Notes: item.Notes, Tags: item.Tags,
 		IsFavorite: item.IsFavorite, SortOrder: item.SortOrder})
+	if err == nil && input.Position != nil {
+		err = placeItem(r, tx, q, item, *input.Position)
+	}
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -396,6 +429,9 @@ func (a *App) updateItem(w http.ResponseWriter, r *http.Request) {
 	item, err = q.UpdateItem(ctx, stashdb.UpdateItemParams{ID: item.ID, OwnerID: user, Title: item.Title,
 		Url: item.Url, ImageUrl: item.ImageUrl, PriceCents: item.PriceCents, Notes: item.Notes, Tags: item.Tags,
 		IsFavorite: item.IsFavorite, SortOrder: item.SortOrder})
+	if err == nil && input.Position != nil {
+		err = placeItem(r, tx, q, item, *input.Position)
+	}
 	if err == nil {
 		err = tx.Commit()
 	}

@@ -109,6 +109,40 @@ func (f *fixture) gift(t *testing.T, owner *http.Cookie) (string, string, string
 	return list.ID, list.ShareSlug, item.ID
 }
 
+func TestItemPositions(t *testing.T) {
+	f := newFixture(t)
+	cookie := f.signIn(t)
+	list, _, favorite := f.gift(t, cookie)
+	path := "/api/app/wishlists/" + list
+	first := f.request("POST", path+"/items", `{"title":"First","position":1}`, cookie)
+	status(t, first, 201)
+	firstID := jsonBody[itemView](t, first).ID
+	second := f.request("POST", path+"/items", `{"title":"Second","position":1}`, cookie)
+	status(t, second, 201)
+	secondID := jsonBody[itemView](t, second).ID
+	check := func(want ...string) {
+		t.Helper()
+		response := f.request("GET", path, "", cookie)
+		status(t, response, 200)
+		items := jsonBody[struct {
+			Items []itemView `json:"items"`
+		}](t, response).Items
+		if len(items) != len(want) {
+			t.Fatalf("got %d items, want %d", len(items), len(want))
+		}
+		for i, id := range want {
+			if items[i].ID != id {
+				t.Fatalf("position %d: got %s, want %s", i+1, items[i].ID, id)
+			}
+		}
+	}
+	check(favorite, secondID, firstID)
+	status(t, f.request("PATCH", "/api/app/items/"+firstID, `{"position":1}`, cookie), 200)
+	check(favorite, firstID, secondID)
+	status(t, f.request("PATCH", "/api/app/items/"+secondID, `{"is_favorite":true,"position":1}`, cookie), 200)
+	check(secondID, favorite, firstID)
+}
+
 func TestMagicLinkHashSingleUseAndExpiry(t *testing.T) {
 	f := newFixture(t)
 	link := f.token(t)

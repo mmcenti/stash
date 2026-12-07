@@ -2,7 +2,7 @@
   import { goto } from '$app/navigation';
   import { Popover } from 'bits-ui';
   import {
-    ArrowUpRight, Bookmark, ChevronDown, Copy, Gift, Link2, LockKeyhole, Pencil, Plus,
+    ArrowDown, ArrowUp, ArrowUpRight, Bookmark, ChevronDown, Copy, Gift, Link2, LockKeyhole, Pencil, Plus,
     RefreshCw, Settings, Trash2, UserPlus, X
   } from '@lucide/svelte';
   import { onMount } from 'svelte';
@@ -49,6 +49,7 @@
   let quickWarning = $state('');
   let quickDraft = $state<Partial<Item>>();
   let editing = $state<Item>();
+  let moving = $state(false);
   let shareURL = $derived(list ? '/w/' + list.share_slug : '');
   let listPath = $derived('/api/app/wishlists/' + selected);
 
@@ -287,6 +288,26 @@
     try { await reload(id); } catch (cause) { error = message(cause); }
   }
 
+  function groupPosition(item: Item) {
+    return (list?.items.filter((entry) => entry.is_favorite === item.is_favorite).findIndex((entry) => entry.id === item.id) ?? -1) + 1;
+  }
+
+  async function moveItem(item: Item, direction: number) {
+    if (moving) return;
+    const id = selected;
+    moving = true;
+    error = '';
+    try {
+      await api('/api/app/items/' + item.id, 'PATCH', { position: groupPosition(item) + direction });
+      await reload(id);
+      notify('Item moved.');
+    } catch (cause) {
+      error = message(cause);
+    } finally {
+      moving = false;
+    }
+  }
+
   function removeItem(item: Item) {
     const id = selected;
     async function remove(force: boolean) {
@@ -391,13 +412,13 @@
           <div class="popover-heading"><h2>New item</h2><button class="icon-button" aria-label="Close item form" onclick={() => { quickDraft = undefined; product = ''; }}><X size={19} /></button></div>
           {#if quickWarning}<p class="notice mb-4" role="status">{quickWarning}</p>{/if}
           {#key quickDraft}
-            <ItemEditor initial={quickDraft} endpoint={listPath + '/items'} editing={false}
+            <ItemEditor initial={quickDraft} endpoint={listPath + '/items'} editing={false} position={list.items.filter((item) => !item.is_favorite).length + 1}
               saved={() => itemSaved(false)} cancel={() => { quickDraft = undefined; product = ''; }} />
           {/key}
         </section>
       {/if}
       <div class="section-heading">
-        <div><h2>Gift ideas</h2><p class="muted">{list.items.length} {list.items.length === 1 ? 'item' : 'items'} on this list</p></div>
+        <div><h2>Gift ideas</h2><p class="muted">{list.items.length} {list.items.length === 1 ? 'item' : 'items'} on this list. Top Picks appear first; use the arrows to arrange each group.</p></div>
         {#if !list.show_purchased_status}<span class="private-label"><LockKeyhole size={14} /> Surprise Mode on</span>{/if}
       </div>
       {#if list.items.length}
@@ -406,6 +427,8 @@
             <ItemCard {item} owner>
               {#snippet actions()}
                 <Button onclick={() => { editing = item; editModal = true; }}><Pencil size={15} /> Edit</Button>
+                <Button aria-label={'Move ' + item.title + ' up'} disabled={moving || groupPosition(item) === 1} onclick={() => moveItem(item, -1)}><ArrowUp size={15} /> Move up</Button>
+                <Button aria-label={'Move ' + item.title + ' down'} disabled={moving || groupPosition(item) === list?.items.filter((entry) => entry.is_favorite === item.is_favorite).length} onclick={() => moveItem(item, 1)}><ArrowDown size={15} /> Move down</Button>
                 <Button variant="ghost" aria-label={'Delete ' + item.title} onclick={() => removeItem(item)}><Trash2 size={16} /></Button>
               {/snippet}
             </ItemCard>
@@ -445,7 +468,7 @@
 <Modal bind:open={editModal} title="Edit item">
   {#if editing}
     {#key editing.id}
-      <ItemEditor initial={editing} endpoint={'/api/app/items/' + editing.id} editing={true}
+      <ItemEditor initial={editing} endpoint={'/api/app/items/' + editing.id} editing={true} position={groupPosition(editing)}
         saved={() => itemSaved(true)} cancel={() => { editModal = false; }} />
     {/key}
   {/if}
