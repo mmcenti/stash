@@ -27,7 +27,7 @@ export type Wishlist = {
 
 export type FullWishlist = Wishlist & { items: Item[] };
 export type SharedWishlist = Pick<Wishlist, 'title' | 'description'> & { items: Item[] };
-export type Metadata = Pick<Item, 'title' | 'image_url' | 'price_cents'> & { warning?: string };
+export type Metadata = Pick<Item, 'title' | 'image_url' | 'price_cents'> & { suggested_title?: string; warning?: string };
 
 export class APIError extends Error {
   constructor(public status: number, public code: string, message: string) {

@@ -259,7 +259,7 @@
     try {
       const data = await api<Metadata>('/api/app/scrape', 'POST', { url: value });
       if (id === selected) {
-        quickDraft = { url: value, title: data.title, image_url: data.image_url, price_cents: data.price_cents };
+        quickDraft = { url: value, title: data.title || data.suggested_title, image_url: data.image_url, price_cents: data.price_cents };
         quickWarning = data.warning ?? '';
       }
     } catch (cause) {
@@ -410,9 +410,8 @@
       {#if quickDraft}
         <section class="quick-editor">
           <div class="popover-heading"><h2>New item</h2><button class="icon-button" aria-label="Close item form" onclick={() => { quickDraft = undefined; product = ''; }}><X size={19} /></button></div>
-          {#if quickWarning}<p class="notice mb-4" role="status">{quickWarning}</p>{/if}
           {#key quickDraft}
-            <ItemEditor initial={quickDraft} endpoint={listPath + '/items'} editing={false} position={list.items.filter((item) => !item.is_favorite).length + 1}
+            <ItemEditor initial={quickDraft} initialWarning={quickWarning} endpoint={listPath + '/items'} editing={false} position={list.items.filter((item) => !item.is_favorite).length + 1}
               saved={() => itemSaved(false)} cancel={() => { quickDraft = undefined; product = ''; }} />
           {/key}
         </section>

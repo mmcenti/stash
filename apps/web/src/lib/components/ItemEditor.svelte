@@ -5,8 +5,8 @@
   import Button from './ui/Button.svelte';
 
   type Initial = Partial<Pick<Item, 'title' | 'url' | 'image_url' | 'price_cents' | 'notes' | 'tags' | 'is_favorite' | 'sort_order'>>;
-  let { initial, endpoint, editing, position = 1, saved, cancel }:
-    { initial: Initial; endpoint: string; editing: boolean; position?: number; saved: () => void | Promise<void>; cancel: () => void } = $props();
+  let { initial, initialWarning = '', endpoint, editing, position = 1, saved, cancel }:
+    { initial: Initial; initialWarning?: string; endpoint: string; editing: boolean; position?: number; saved: () => void | Promise<void>; cancel: () => void } = $props();
 
   // The parent keys the editor by item or quick-add action so each draft starts fresh.
   const draft = $state({
@@ -26,7 +26,7 @@
   });
   let tagText = $state('');
   let error = $state('');
-  let warning = $state('');
+  let warning = $state(untrack(() => initialWarning));
   let scraping = $state(false);
   let saving = $state(false);
   let listPosition = $state(untrack(() => position));
@@ -57,6 +57,7 @@
       const data = await api<Metadata>('/api/app/scrape', 'POST', { url });
       if (draft.url !== url) return;
       if (data.title) draft.title = data.title;
+      else if (!draft.title && data.suggested_title) draft.title = data.suggested_title;
       if (data.image_url) draft.image_url = data.image_url;
       if (data.price_cents !== null) draft.price = data.price_cents / 100;
       warning = data.warning ?? '';

@@ -344,6 +344,88 @@ func TestMetadataExtraction(t *testing.T) {
 	}
 }
 
+func TestMetadataPrefersMatchingProduct(t *testing.T) {
+	base, _ := url.Parse("https://shop.example/products/rebrew-aiden")
+	result := extractMetadata(strings.NewReader(`
+ <meta property="og:title" content="Aiden Precision Coffee Maker – Fellow">
+ <meta property="og:image" content="http://shop.example/aiden.png">
+ <meta property="og:image:secure_url" content="https://shop.example/aiden.png">
+ <meta property="og:price:amount" content="399.95">
+ <script type="application/ld+json">{"@graph":[
+   {"@type":"Product","name":"Related product","url":"/products/aiden","offers":{"price":49}},
+   {"@type":"Product","name":"Rebrew Aiden Precision Coffee Maker","url":"/products/rebrew-aiden",
+    "offers":[{"priceCurrency":"CAD","price":429},{"priceCurrency":"USD","price":"299.9500"}]}
+ ]}</script>`), base)
+	if result.Title != "Rebrew Aiden Precision Coffee Maker" || result.ImageURL != "https://shop.example/aiden.png" ||
+		result.PriceCents == nil || *result.PriceCents != 29995 {
+		t.Fatalf("unexpected metadata: %+v", result)
+	}
+}
+
+func TestMetadataSocialFallback(t *testing.T) {
+	base, _ := url.Parse("https://shop.example/products/aiden")
+	result := extractMetadata(strings.NewReader(`
+ <title>Store title</title>
+ <meta name="twitter:title" content="Product title">
+ <meta name="twitter:image" content="/product.png">
+ <meta property="product:price:currency" content="EUR">
+ <meta property="product:price:amount" content="299.95">`), base)
+	if result.Title != "Product title" || result.ImageURL != "https://shop.example/product.png" ||
+		result.PriceCents != nil || !strings.Contains(missingMetadataWarning(result), "missing price") {
+		t.Fatalf("unexpected metadata: %+v", result)
+	}
+}
+
+func TestScrapeAmazonProductAndChallenge(t *testing.T) {
+	f := newFixture(t)
+	owner := f.signIn(t)
+	transport := scraper.Transport
+	t.Cleanup(func() { scraper.Transport = transport })
+	const link = "https://www.amazon.com/Fellow-Precision-App-Enabled-Scheduling-Profiles/dp/B0HJV2D2Z1/ref=sr_1_1?keywords=aiden+fellow"
+	for _, tt := range []struct {
+		name, html, title, image string
+		price                    int64
+		warning, suggestion      string
+	}{
+		{
+			name: "listing",
+			html: `
+ <span class="a-price priceToPay"><span class="a-offscreen">$15.00</span></span>
+ <span id="productTitle"> Fellow Aiden  Coffee Maker </span>
+ <img id="landingImage" src="/thumbnail.png" data-old-hires="/product.png"/>
+ <div id="corePriceDisplay_desktop_feature_div"><div>
+   <span class="a-price a-text-price"><span class="a-offscreen">$1,499.50</span></span>
+   <span class="a-price apex-pricetopay-value"><span class="a-offscreen">$1,299.50</span><span aria-hidden="true">1,299.50</span></span>
+ </div></div>`,
+			title: "Fellow Aiden Coffee Maker", image: "https://www.amazon.com/product.png", price: 129950,
+		},
+		{
+			name:       "challenge",
+			html:       `<title>Amazon.com</title><form action="/errors/validateCaptcha"></form>`,
+			suggestion: "Fellow Precision App Enabled Scheduling Profiles",
+			warning:    "Amazon blocked the preview. Check the title suggested from the link and add an image or price.",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			scraper.Transport = stubTransport(func(r *http.Request) (*http.Response, error) {
+				if got := r.URL.String(); got != "https://www.amazon.com/dp/B0HJV2D2Z1" {
+					t.Fatalf("unexpected product URL: %s", got)
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(tt.html)), Request: r}, nil
+			})
+			response := f.request("POST", "/api/app/scrape", fmt.Sprintf(`{"url":%q}`, link), owner)
+			status(t, response, 200)
+			result := jsonBody[metadata](t, response)
+			if result.Title != tt.title || result.SuggestedTitle != tt.suggestion || result.ImageURL != tt.image || result.Warning != tt.warning {
+				t.Fatalf("unexpected metadata: %+v", result)
+			}
+			if tt.price == 0 && result.PriceCents != nil || tt.price != 0 && (result.PriceCents == nil || *result.PriceCents != tt.price) {
+				t.Fatalf("unexpected price: %+v", result)
+			}
+		})
+	}
+}
+
 func TestInviteAndOwnerIsolation(t *testing.T) {
 	f := newFixture(t)
 	owner := f.signIn(t)
