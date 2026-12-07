@@ -1,0 +1,11 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+.data/
+node_modules/
+.svelte-kit/
+apps/web/build/
+apps/api/dist/
+apps/api/internal/webui/assets/*
+!apps/api/internal/webui/assets/README.txt

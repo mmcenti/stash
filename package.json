@@ -1,0 +1,7 @@
+{
+  "name": "stash",
+  "private": true,
+  "scripts": {"dev": "make dev", "build": "make bundle", "test": "make test"},
+  "workspaces": ["apps/*"],
+  "engines": {"node": ">=24.19.0"}
+}

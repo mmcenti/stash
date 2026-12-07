@@ -1,0 +1,10 @@
+.git
+.github
+**/node_modules
+**/.svelte-kit
+apps/web/build
+apps/api/dist
+apps/api/internal/webui/assets
+**/.env*
+.data
+**/.DS_Store

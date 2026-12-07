@@ -1,0 +1,4 @@
+User-agent: *
+Disallow: /w/
+Disallow: /api/w/
+Disallow: /auth/

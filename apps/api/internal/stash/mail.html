@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{{.Subject}}</title>
+</head>
+<body style="margin:0;background:#f8f7f4;color:#263442;font-family:Arial,sans-serif">
+  <span style="display:none!important;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all">{{.Intro}}</span>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8f7f4">
+    <tr><td align="center" style="padding:32px 14px">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;border:1px solid #e5e0d8;border-radius:18px;background:#fff">
+        <tr><td bgcolor="#263442" style="padding:21px 26px;border-radius:17px 17px 0 0;color:#fff;font-size:25px;font-weight:bold;letter-spacing:-1px">
+          Stash<span style="color:#e89d3c">.</span>
+        </td></tr>
+        <tr><td style="padding:30px 26px 26px">
+          <p style="margin:0 0 10px;color:#88501b;font-size:12px;font-weight:bold;letter-spacing:2px">{{.Label}}</p>
+          <h1 style="margin:0 0 14px;color:#263442;font-size:32px;line-height:1.12;letter-spacing:-1px">{{.Title}}</h1>
+          <p style="margin:0;color:#485663;font-size:16px;line-height:1.6">{{.Intro}}</p>
+          <table role="presentation" cellpadding="0" cellspacing="0" style="margin:23px 0">
+            <tr><td bgcolor="#e89d3c" style="border-radius:8px;mso-padding-alt:13px 20px">
+              <a href="{{.Link}}" style="display:inline-block;padding:13px 20px;border-radius:8px;color:#263442;font-size:15px;font-weight:bold;text-decoration:none">{{.Button}}</a>
+            </td></tr>
+          </table>
+          <p style="margin:0 0 18px;color:#485663;font-size:14px;line-height:1.6">{{.Expiry}}</p>
+          <p style="margin:0;color:#485663;font-size:13px;line-height:1.6">Button not working? Copy and paste this address into your browser:<br><a href="{{.Link}}" style="color:#744313;text-decoration:underline;overflow-wrap:anywhere;word-break:break-all">{{.Link}}</a></p>
+        </td></tr>
+        <tr><td style="padding:18px 26px;border-top:1px solid #e5e0d8;border-radius:0 0 17px 17px;background:#fbfaf8;color:#58616a;font-size:13px;line-height:1.5">{{.Footer}}</td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>

@@ -1,0 +1,42 @@
+name: Deploy Stash to Fly.io
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stash-fly-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: production
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      FLY_APP: ${{ secrets.FLY_APP }}
+      PUBLIC_ORIGIN: ${{ secrets.PUBLIC_ORIGIN }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Validate and deploy
+        run: |
+          if ! flyctl config validate --config fly.toml --strict >/dev/null 2>&1; then
+            echo 'Fly configuration validation failed.' >&2
+            exit 1
+          fi
+          if ! flyctl deploy --config fly.toml --remote-only --ha=false >/dev/null 2>&1; then
+            echo 'Fly deployment failed. Check the deployment privately with Fly CLI.' >&2
+            exit 1
+          fi
+      - name: Check application health
+        run: |
+          if ! curl -fsS --max-time 15 --retry 4 --retry-all-errors "${PUBLIC_ORIGIN%/}/health" >/dev/null 2>&1; then
+            echo 'Application health check failed.' >&2
+            exit 1
+          fi

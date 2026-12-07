@@ -1,0 +1,44 @@
+<script lang="ts">
+  import { ArrowUpRight, Box, Check, Star } from '@lucide/svelte';
+  import type { Snippet } from 'svelte';
+  import { price, type Item } from '#lib/stash.ts';
+
+  let { item, actions, owner = false }: { item: Item; actions: Snippet; owner?: boolean } = $props();
+  let failedImage = $state('');
+</script>
+
+<article class:purchased={item.is_purchased} class="item-card">
+  <div class="item-image">
+    {#if item.image_url && item.image_url !== failedImage}
+      <img src={item.image_url} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror={() => { failedImage = item.image_url; }} />
+    {:else}
+      <div class="image-placeholder"><Box size={29} strokeWidth={1.35} /></div>
+    {/if}
+    {#if item.is_favorite}<span class="top-pick"><Star size={13} fill="currentColor" /> Top Pick</span>{/if}
+  </div>
+  <div class="item-content">
+    <div class="item-heading">
+      <h3>
+        {#if item.url}
+          <a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}<ArrowUpRight size={14} /></a>
+        {:else}
+          {item.title}
+        {/if}
+      </h3>
+      {#if item.price_cents !== null}<span class="item-price">{price(item.price_cents)}</span>{/if}
+    </div>
+    {#if item.tags.length}
+      <div class="flex flex-wrap gap-1.5">{#each item.tags as tag}<span class="tag">{tag}</span>{/each}</div>
+    {/if}
+    {#if item.notes}<p class="item-notes">{item.notes}</p>{/if}
+    {#if item.is_purchased}
+      <div class="purchase-details">
+        <span class="purchase-label"><Check size={14} /> {item.is_purchased_by_me ? 'Purchased by You' : 'Purchased'}</span>
+        {#if owner && (item.buyer_name || item.store_name || item.order_number)}
+          <p>{[item.buyer_name, item.store_name, item.order_number && 'Order #' + item.order_number].filter(Boolean).join(' · ')}</p>
+        {/if}
+      </div>
+    {/if}
+    <div class="item-actions">{@render actions()}</div>
+  </div>
+</article>
