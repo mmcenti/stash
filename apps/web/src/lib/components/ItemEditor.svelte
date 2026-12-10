@@ -4,14 +4,14 @@
   import { api, isProductLink, message, type Item, type Metadata } from '#lib/stash.ts';
   import Button from './ui/Button.svelte';
 
-  type Initial = Partial<Pick<Item, 'title' | 'url' | 'image_url' | 'price_cents' | 'notes' | 'tags' | 'is_favorite' | 'sort_order'>>;
+  type Initial = Partial<Pick<Item, 'title' | 'url' | 'image_url' | 'price_cents' | 'notes' | 'tags' | 'is_favorite' | 'sort_order' | 'is_private'>>;
   let { initial, initialWarning = '', endpoint, editing, position = 1, saved, cancel }:
     { initial: Initial; initialWarning?: string; endpoint: string; editing: boolean; position?: number; saved: () => void | Promise<void>; cancel: () => void } = $props();
 
   // The parent keys the editor by item or quick-add action so each draft starts fresh.
   const draft = $state({
     title: '', url: '', image_url: '', price: undefined as number | undefined,
-    notes: '', tags: [] as string[], is_favorite: false, sort_order: 0
+    notes: '', tags: [] as string[], is_favorite: false, sort_order: 0, is_private: false
   });
   let prefix = $props.id();
   $effect.pre(() => {
@@ -22,6 +22,7 @@
     draft.notes = initial.notes ?? '';
     draft.tags = [...(initial.tags ?? [])];
     draft.is_favorite = initial.is_favorite ?? false;
+    draft.is_private = initial.is_private ?? false;
     draft.sort_order = initial.sort_order ?? 0;
   });
   let tagText = $state('');
@@ -76,7 +77,7 @@
     try {
       await api(endpoint, editing ? 'PATCH' : 'POST', {
         title: draft.title, url: draft.url, image_url: draft.image_url, notes: draft.notes,
-        tags: draft.tags, is_favorite: draft.is_favorite, position: listPosition,
+        tags: draft.tags, is_favorite: draft.is_favorite, is_private: draft.is_private, position: listPosition,
         price_cents: draft.price == null ? null : Math.round(draft.price * 100)
       });
       await saved();
@@ -90,6 +91,7 @@
 
 <form class="stack" onsubmit={submit}>
   <label class="field">Title<input bind:value={draft.title} required maxlength="200" placeholder="What would you like?" /></label>
+  <label class="check-field"><input type="checkbox" bind:checked={draft.is_private} /> Private (only visible to you)</label>
   <div class="field">
     <label for={prefix + '-url'}>Product URL</label>
     <div class="input-row">

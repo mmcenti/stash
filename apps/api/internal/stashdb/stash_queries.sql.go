@@ -11,8 +11,8 @@ import (
 )
 
 const addItem = `-- name: AddItem :one
-INSERT INTO items (id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, is_purchased, buyer_name, store_name, order_number, buyer_token, purchased_at, created_at, updated_at
+INSERT INTO items (id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, is_private)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, is_purchased, buyer_name, store_name, order_number, buyer_token, purchased_at, created_at, updated_at, is_private
 `
 
 type AddItemParams struct {
@@ -26,6 +26,7 @@ type AddItemParams struct {
 	Tags       sql.NullString `json:"tags"`
 	IsFavorite bool           `json:"is_favorite"`
 	SortOrder  int64          `json:"sort_order"`
+	IsPrivate  bool           `json:"is_private"`
 }
 
 func (q *Queries) AddItem(ctx context.Context, arg AddItemParams) (Item, error) {
@@ -40,6 +41,7 @@ func (q *Queries) AddItem(ctx context.Context, arg AddItemParams) (Item, error) 
 		arg.Tags,
 		arg.IsFavorite,
 		arg.SortOrder,
+		arg.IsPrivate,
 	)
 	var i Item
 	err := row.Scan(
@@ -61,6 +63,7 @@ func (q *Queries) AddItem(ctx context.Context, arg AddItemParams) (Item, error) 
 		&i.PurchasedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IsPrivate,
 	)
 	return i, err
 }
@@ -146,7 +149,7 @@ order_number = CASE WHEN ?4 = 1 THEN ?5 ELSE order_number END,
 buyer_token = ?6, purchased_at = COALESCE(purchased_at, CURRENT_TIMESTAMP),
 updated_at = CURRENT_TIMESTAMP
 WHERE items.id = ?7 AND items.wishlist_id IN (SELECT wishlists.id FROM wishlists WHERE wishlists.share_slug = ?8)
-AND (is_purchased = FALSE OR buyer_token = ?6)
+AND is_private = FALSE AND (is_purchased = FALSE OR buyer_token = ?6)
 `
 
 type ClaimItemParams struct {
@@ -238,7 +241,7 @@ func (q *Queries) DeleteWishlist(ctx context.Context, arg DeleteWishlistParams) 
 }
 
 const ownedItem = `-- name: OwnedItem :one
-SELECT items.id, items.wishlist_id, items.title, items.url, items.image_url, items.price_cents, items.notes, items.tags, items.is_favorite, items.sort_order, items.is_purchased, items.buyer_name, items.store_name, items.order_number, items.buyer_token, items.purchased_at, items.created_at, items.updated_at FROM items JOIN wishlists ON items.wishlist_id = wishlists.id
+SELECT items.id, items.wishlist_id, items.title, items.url, items.image_url, items.price_cents, items.notes, items.tags, items.is_favorite, items.sort_order, items.is_purchased, items.buyer_name, items.store_name, items.order_number, items.buyer_token, items.purchased_at, items.created_at, items.updated_at, items.is_private FROM items JOIN wishlists ON items.wishlist_id = wishlists.id
 WHERE items.id = ?1 AND wishlists.user_id = ?2
 `
 
@@ -269,6 +272,7 @@ func (q *Queries) OwnedItem(ctx context.Context, arg OwnedItemParams) (Item, err
 		&i.PurchasedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IsPrivate,
 	)
 	return i, err
 }
@@ -300,7 +304,7 @@ func (q *Queries) OwnedWishlist(ctx context.Context, arg OwnedWishlistParams) (W
 }
 
 const ownerItems = `-- name: OwnerItems :many
-SELECT id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, is_purchased, buyer_name, store_name, order_number, buyer_token, purchased_at, created_at, updated_at FROM items WHERE wishlist_id = ?
+SELECT id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, is_purchased, buyer_name, store_name, order_number, buyer_token, purchased_at, created_at, updated_at, is_private FROM items WHERE wishlist_id = ?
 ORDER BY is_favorite DESC, sort_order ASC, created_at DESC, id
 `
 
@@ -332,6 +336,7 @@ func (q *Queries) OwnerItems(ctx context.Context, wishlistID string) ([]Item, er
 			&i.PurchasedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.IsPrivate,
 		); err != nil {
 			return nil, err
 		}
@@ -356,8 +361,8 @@ func (q *Queries) PruneMagicTokens(ctx context.Context) error {
 }
 
 const publicItem = `-- name: PublicItem :one
-SELECT items.id, items.wishlist_id, items.title, items.url, items.image_url, items.price_cents, items.notes, items.tags, items.is_favorite, items.sort_order, items.is_purchased, items.buyer_name, items.store_name, items.order_number, items.buyer_token, items.purchased_at, items.created_at, items.updated_at FROM items JOIN wishlists ON items.wishlist_id = wishlists.id
-WHERE items.id = ?1 AND wishlists.share_slug = ?2
+SELECT items.id, items.wishlist_id, items.title, items.url, items.image_url, items.price_cents, items.notes, items.tags, items.is_favorite, items.sort_order, items.is_purchased, items.buyer_name, items.store_name, items.order_number, items.buyer_token, items.purchased_at, items.created_at, items.updated_at, items.is_private FROM items JOIN wishlists ON items.wishlist_id = wishlists.id
+WHERE items.id = ?1 AND wishlists.share_slug = ?2 AND items.is_private = FALSE
 `
 
 type PublicItemParams struct {
@@ -387,12 +392,13 @@ func (q *Queries) PublicItem(ctx context.Context, arg PublicItemParams) (Item, e
 		&i.PurchasedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IsPrivate,
 	)
 	return i, err
 }
 
 const publicItems = `-- name: PublicItems :many
-SELECT id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, is_purchased, buyer_name, store_name, order_number, buyer_token, purchased_at, created_at, updated_at FROM items WHERE wishlist_id = ?
+SELECT id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, is_purchased, buyer_name, store_name, order_number, buyer_token, purchased_at, created_at, updated_at, is_private FROM items WHERE wishlist_id = ? AND is_private = FALSE
 ORDER BY is_purchased ASC, is_favorite DESC, sort_order ASC, created_at DESC, id
 `
 
@@ -424,6 +430,7 @@ func (q *Queries) PublicItems(ctx context.Context, wishlistID string) ([]Item, e
 			&i.PurchasedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.IsPrivate,
 		); err != nil {
 			return nil, err
 		}
@@ -491,7 +498,7 @@ const unclaimItem = `-- name: UnclaimItem :execrows
 UPDATE items SET is_purchased = FALSE, buyer_name = NULL, store_name = NULL, order_number = NULL,
 buyer_token = NULL, purchased_at = NULL, updated_at = CURRENT_TIMESTAMP
 WHERE items.id = ?1 AND items.wishlist_id IN (SELECT wishlists.id FROM wishlists WHERE wishlists.share_slug = ?2)
-AND is_purchased = TRUE AND (?3 = 1 OR buyer_token = ?4)
+AND is_private = FALSE AND is_purchased = TRUE AND (?3 = 1 OR buyer_token = ?4)
 `
 
 type UnclaimItemParams struct {
@@ -517,8 +524,9 @@ func (q *Queries) UnclaimItem(ctx context.Context, arg UnclaimItemParams) (int64
 const updateItem = `-- name: UpdateItem :one
 UPDATE items SET title = ?1, url = ?2, image_url = ?3,
 price_cents = ?4, notes = ?5, tags = ?6,
-is_favorite = ?7, sort_order = ?8, updated_at = CURRENT_TIMESTAMP
-WHERE items.id = ?9 AND items.wishlist_id IN (SELECT wishlists.id FROM wishlists WHERE wishlists.user_id = ?10) RETURNING id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, is_purchased, buyer_name, store_name, order_number, buyer_token, purchased_at, created_at, updated_at
+is_favorite = ?7, sort_order = ?8, is_private = ?9,
+updated_at = CURRENT_TIMESTAMP
+WHERE items.id = ?10 AND items.wishlist_id IN (SELECT wishlists.id FROM wishlists WHERE wishlists.user_id = ?11) RETURNING id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, is_purchased, buyer_name, store_name, order_number, buyer_token, purchased_at, created_at, updated_at, is_private
 `
 
 type UpdateItemParams struct {
@@ -530,6 +538,7 @@ type UpdateItemParams struct {
 	Tags       sql.NullString `json:"tags"`
 	IsFavorite bool           `json:"is_favorite"`
 	SortOrder  int64          `json:"sort_order"`
+	IsPrivate  bool           `json:"is_private"`
 	ID         string         `json:"id"`
 	OwnerID    string         `json:"owner_id"`
 }
@@ -544,6 +553,7 @@ func (q *Queries) UpdateItem(ctx context.Context, arg UpdateItemParams) (Item, e
 		arg.Tags,
 		arg.IsFavorite,
 		arg.SortOrder,
+		arg.IsPrivate,
 		arg.ID,
 		arg.OwnerID,
 	)
@@ -567,6 +577,7 @@ func (q *Queries) UpdateItem(ctx context.Context, arg UpdateItemParams) (Item, e
 		&i.PurchasedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IsPrivate,
 	)
 	return i, err
 }
@@ -574,7 +585,7 @@ func (q *Queries) UpdateItem(ctx context.Context, arg UpdateItemParams) (Item, e
 const updateProfile = `-- name: UpdateProfile :one
 UPDATE users SET name = COALESCE(?1, name),
 default_theme = COALESCE(?2, default_theme)
-WHERE id = ?3 RETURNING id, email, name, created_at, default_theme
+WHERE id = ?3 RETURNING id, email, name, created_at, default_theme, last_sign_in_at
 `
 
 type UpdateProfileParams struct {
@@ -592,6 +603,7 @@ func (q *Queries) UpdateProfile(ctx context.Context, arg UpdateProfileParams) (U
 		&i.Name,
 		&i.CreatedAt,
 		&i.DefaultTheme,
+		&i.LastSignInAt,
 	)
 	return i, err
 }
@@ -636,7 +648,7 @@ func (q *Queries) UpdateWishlist(ctx context.Context, arg UpdateWishlistParams) 
 }
 
 const userByEmail = `-- name: UserByEmail :one
-SELECT id, email, name, created_at, default_theme FROM users WHERE email = ?
+SELECT id, email, name, created_at, default_theme, last_sign_in_at FROM users WHERE email = ?
 `
 
 func (q *Queries) UserByEmail(ctx context.Context, email string) (User, error) {
@@ -648,12 +660,13 @@ func (q *Queries) UserByEmail(ctx context.Context, email string) (User, error) {
 		&i.Name,
 		&i.CreatedAt,
 		&i.DefaultTheme,
+		&i.LastSignInAt,
 	)
 	return i, err
 }
 
 const userByID = `-- name: UserByID :one
-SELECT id, email, name, created_at, default_theme FROM users WHERE id = ?
+SELECT id, email, name, created_at, default_theme, last_sign_in_at FROM users WHERE id = ?
 `
 
 func (q *Queries) UserByID(ctx context.Context, id string) (User, error) {
@@ -665,6 +678,7 @@ func (q *Queries) UserByID(ctx context.Context, id string) (User, error) {
 		&i.Name,
 		&i.CreatedAt,
 		&i.DefaultTheme,
+		&i.LastSignInAt,
 	)
 	return i, err
 }

@@ -279,6 +279,62 @@ func TestPublicPurchaseOwnershipAndRotation(t *testing.T) {
 	status(t, f.request("GET", "/api/w/"+jsonBody[wishlistView](t, rotated).ShareSlug, "", nil), 200)
 }
 
+func TestPrivateItems(t *testing.T) {
+	f := newFixture(t)
+	owner := f.signIn(t)
+	listID, slug, sharedID := f.gift(t, owner)
+	listPath := "/api/app/wishlists/" + listID
+	publicPath := "/api/w/" + slug
+
+	added := f.request("POST", listPath+"/items", `{"title":"Private item","is_private":true}`, owner)
+	status(t, added, 201)
+	private := jsonBody[itemView](t, added)
+	if !private.IsPrivate {
+		t.Fatal("new private item is missing its privacy flag")
+	}
+	itemPath := "/api/app/items/" + private.ID
+	purchasePath := publicPath + "/items/" + private.ID + "/purchase"
+
+	status(t, f.request("PATCH", itemPath, `{"position":1}`, owner), 200)
+	owned := f.request("GET", listPath, "", owner)
+	status(t, owned, 200)
+	ownedItems := jsonBody[struct{ Items []itemView }](t, owned).Items
+	if len(ownedItems) != 2 || ownedItems[1].ID != private.ID || !ownedItems[1].IsPrivate {
+		t.Fatalf("expected the owner's list to include the private item after moving it, got %+v", ownedItems)
+	}
+
+	assertShared := func(wantCount int) {
+		t.Helper()
+		result := f.request("GET", publicPath, "", nil)
+		status(t, result, 200)
+		items := jsonBody[struct{ Items []itemView }](t, result).Items
+		if len(items) != wantCount || items[0].ID != sharedID || (wantCount == 2 && items[1].ID != private.ID) {
+			t.Fatalf("unexpected shared items: %+v", items)
+		}
+	}
+	assertShared(1)
+	status(t, f.request("POST", purchasePath, `{"buyer_name":"Guest"}`, nil), 404)
+
+	status(t, f.request("PATCH", itemPath, `{"is_private":false}`, owner), 200)
+	assertShared(2)
+	claim := f.request("POST", purchasePath, `{"buyer_name":"Guest"}`, nil)
+	status(t, claim, 204)
+	buyer := claim.Result().Cookies()[0]
+
+	status(t, f.request("PATCH", itemPath, `{"is_private":true}`, owner), 200)
+	assertShared(1)
+	status(t, f.request("POST", purchasePath, `{"buyer_name":"Guest"}`, buyer), 404)
+	status(t, f.request("DELETE", purchasePath, `{"confirm_override":true}`, buyer), 404)
+
+	status(t, f.request("PATCH", itemPath, `{"is_private":false}`, owner), 200)
+	result := f.request("GET", publicPath, "", buyer)
+	status(t, result, 200)
+	items := jsonBody[struct{ Items []itemView }](t, result).Items
+	if len(items) != 2 || items[1].ID != private.ID || !items[1].PurchasedByMe {
+		t.Fatalf("expected the purchase to persist across visibility changes, got %+v", items)
+	}
+}
+
 func TestConcurrentClaims(t *testing.T) {
 	f := newFixture(t)
 	_, slug, itemID := f.gift(t, f.signIn(t))

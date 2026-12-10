@@ -28,6 +28,7 @@ type Item struct {
 	PurchasedAt sql.NullTime   `json:"purchased_at"`
 	CreatedAt   time.Time      `json:"created_at"`
 	UpdatedAt   time.Time      `json:"updated_at"`
+	IsPrivate   bool           `json:"is_private"`
 }
 
 type MagicToken struct {
@@ -38,11 +39,12 @@ type MagicToken struct {
 }
 
 type User struct {
-	ID           string    `json:"id"`
-	Email        string    `json:"email"`
-	Name         string    `json:"name"`
-	CreatedAt    time.Time `json:"created_at"`
-	DefaultTheme string    `json:"default_theme"`
+	ID           string       `json:"id"`
+	Email        string       `json:"email"`
+	Name         string       `json:"name"`
+	CreatedAt    time.Time    `json:"created_at"`
+	DefaultTheme string       `json:"default_theme"`
+	LastSignInAt sql.NullTime `json:"last_sign_in_at"`
 }
 
 type Wishlist struct {

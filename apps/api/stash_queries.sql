@@ -45,18 +45,19 @@ DELETE FROM wishlists WHERE id = ? AND user_id = ?;
 SELECT * FROM items WHERE wishlist_id = ?
 ORDER BY is_favorite DESC, sort_order ASC, created_at DESC, id;
 -- name: PublicItems :many
-SELECT * FROM items WHERE wishlist_id = ?
+SELECT * FROM items WHERE wishlist_id = ? AND is_private = FALSE
 ORDER BY is_purchased ASC, is_favorite DESC, sort_order ASC, created_at DESC, id;
 -- name: OwnedItem :one
 SELECT items.* FROM items JOIN wishlists ON items.wishlist_id = wishlists.id
 WHERE items.id = sqlc.arg(item_id) AND wishlists.user_id = sqlc.arg(user_id);
 -- name: AddItem :one
-INSERT INTO items (id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *;
+INSERT INTO items (id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, is_private)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *;
 -- name: UpdateItem :one
 UPDATE items SET title = sqlc.arg(title), url = sqlc.narg(url), image_url = sqlc.narg(image_url),
 price_cents = sqlc.narg(price_cents), notes = sqlc.narg(notes), tags = sqlc.narg(tags),
-is_favorite = sqlc.arg(is_favorite), sort_order = sqlc.arg(sort_order), updated_at = CURRENT_TIMESTAMP
+is_favorite = sqlc.arg(is_favorite), sort_order = sqlc.arg(sort_order), is_private = sqlc.arg(is_private),
+updated_at = CURRENT_TIMESTAMP
 WHERE items.id = sqlc.arg(id) AND items.wishlist_id IN (SELECT wishlists.id FROM wishlists WHERE wishlists.user_id = sqlc.arg(owner_id)) RETURNING *;
 -- name: DeleteItem :execrows
 DELETE FROM items WHERE items.id = sqlc.arg(id) AND items.wishlist_id IN (SELECT wishlists.id FROM wishlists WHERE wishlists.user_id = sqlc.arg(owner_id))
@@ -65,7 +66,7 @@ AND (sqlc.arg(force_delete) = 1 OR is_purchased = FALSE OR wishlist_id IN (
 ));
 -- name: PublicItem :one
 SELECT items.* FROM items JOIN wishlists ON items.wishlist_id = wishlists.id
-WHERE items.id = sqlc.arg(item_id) AND wishlists.share_slug = sqlc.arg(share_slug);
+WHERE items.id = sqlc.arg(item_id) AND wishlists.share_slug = sqlc.arg(share_slug) AND items.is_private = FALSE;
 -- name: ClaimItem :execrows
 UPDATE items SET is_purchased = TRUE, buyer_name = sqlc.narg(buyer_name),
 store_name = CASE WHEN sqlc.arg(set_store) = 1 THEN sqlc.narg(new_store) ELSE store_name END,
@@ -73,9 +74,9 @@ order_number = CASE WHEN sqlc.arg(set_order) = 1 THEN sqlc.narg(new_order) ELSE 
 buyer_token = sqlc.arg(token), purchased_at = COALESCE(purchased_at, CURRENT_TIMESTAMP),
 updated_at = CURRENT_TIMESTAMP
 WHERE items.id = sqlc.arg(id) AND items.wishlist_id IN (SELECT wishlists.id FROM wishlists WHERE wishlists.share_slug = sqlc.arg(slug))
-AND (is_purchased = FALSE OR buyer_token = sqlc.arg(token));
+AND is_private = FALSE AND (is_purchased = FALSE OR buyer_token = sqlc.arg(token));
 -- name: UnclaimItem :execrows
 UPDATE items SET is_purchased = FALSE, buyer_name = NULL, store_name = NULL, order_number = NULL,
 buyer_token = NULL, purchased_at = NULL, updated_at = CURRENT_TIMESTAMP
 WHERE items.id = sqlc.arg(id) AND items.wishlist_id IN (SELECT wishlists.id FROM wishlists WHERE wishlists.share_slug = sqlc.arg(slug))
-AND is_purchased = TRUE AND (sqlc.arg(confirm_override) = 1 OR buyer_token = sqlc.arg(token));
+AND is_private = FALSE AND is_purchased = TRUE AND (sqlc.arg(confirm_override) = 1 OR buyer_token = sqlc.arg(token));

@@ -46,6 +46,7 @@ CREATE TABLE items (
     buyer_token TEXT,
     purchased_at DATETIME,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    is_private BOOLEAN NOT NULL DEFAULT FALSE
 );
 CREATE INDEX items_wishlist ON items(wishlist_id);

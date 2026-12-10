@@ -7,6 +7,7 @@ export type Item = {
   notes: string;
   tags: string[];
   is_favorite: boolean;
+  is_private?: boolean;
   sort_order: number;
   is_purchased: boolean;
   is_purchased_by_me?: boolean;

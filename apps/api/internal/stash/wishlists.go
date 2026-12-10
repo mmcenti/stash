@@ -38,6 +38,7 @@ type itemView struct {
 	Notes         string     `json:"notes"`
 	Tags          []string   `json:"tags"`
 	IsFavorite    bool       `json:"is_favorite"`
+	IsPrivate     bool       `json:"is_private,omitempty"`
 	SortOrder     int64      `json:"sort_order"`
 	IsPurchased   bool       `json:"is_purchased"`
 	PurchasedByMe bool       `json:"is_purchased_by_me,omitempty"`
@@ -59,6 +60,7 @@ func commonItem(item stashdb.Item) itemView {
 
 func ownerItem(item stashdb.Item, list stashdb.Wishlist) itemView {
 	view := commonItem(item)
+	view.IsPrivate = item.IsPrivate
 	if list.ShowPurchasedStatus {
 		view.IsPurchased = item.IsPurchased
 		if item.PurchasedAt.Valid {
@@ -256,6 +258,7 @@ type itemInput struct {
 	Notes      *string         `json:"notes"`
 	Tags       *[]string       `json:"tags"`
 	IsFavorite *bool           `json:"is_favorite"`
+	IsPrivate  *bool           `json:"is_private"`
 	SortOrder  *int64          `json:"sort_order"`
 	Position   *int            `json:"position"`
 }
@@ -312,6 +315,9 @@ func (p itemInput) apply(item *stashdb.Item) error {
 	}
 	if p.IsFavorite != nil {
 		item.IsFavorite = *p.IsFavorite
+	}
+	if p.IsPrivate != nil {
+		item.IsPrivate = *p.IsPrivate
 	}
 	if p.SortOrder != nil {
 		item.SortOrder = *p.SortOrder
@@ -384,7 +390,7 @@ func (a *App) addItem(w http.ResponseWriter, r *http.Request) {
 	}
 	item, err = q.AddItem(ctx, stashdb.AddItemParams{ID: uuid.NewString(), WishlistID: list.ID, Title: item.Title,
 		Url: item.Url, ImageUrl: item.ImageUrl, PriceCents: item.PriceCents, Notes: item.Notes, Tags: item.Tags,
-		IsFavorite: item.IsFavorite, SortOrder: item.SortOrder})
+		IsFavorite: item.IsFavorite, SortOrder: item.SortOrder, IsPrivate: item.IsPrivate})
 	if err == nil && input.Position != nil {
 		err = placeItem(r, tx, q, item, *input.Position)
 	}
@@ -428,7 +434,7 @@ func (a *App) updateItem(w http.ResponseWriter, r *http.Request) {
 	}
 	item, err = q.UpdateItem(ctx, stashdb.UpdateItemParams{ID: item.ID, OwnerID: user, Title: item.Title,
 		Url: item.Url, ImageUrl: item.ImageUrl, PriceCents: item.PriceCents, Notes: item.Notes, Tags: item.Tags,
-		IsFavorite: item.IsFavorite, SortOrder: item.SortOrder})
+		IsFavorite: item.IsFavorite, SortOrder: item.SortOrder, IsPrivate: item.IsPrivate})
 	if err == nil && input.Position != nil {
 		err = placeItem(r, tx, q, item, *input.Position)
 	}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowUpRight, Box, Check, Star } from '@lucide/svelte';
+  import { ArrowUpRight, Box, Check, LockKeyhole, Star } from '@lucide/svelte';
   import type { Snippet } from 'svelte';
   import { price, type Item } from '#lib/stash.ts';
 
@@ -27,8 +27,11 @@
       </h3>
       {#if item.price_cents !== null}<span class="item-price">{price(item.price_cents)}</span>{/if}
     </div>
-    {#if item.tags.length}
-      <div class="flex flex-wrap gap-1.5">{#each item.tags as tag}<span class="tag">{tag}</span>{/each}</div>
+    {#if (owner && item.is_private) || item.tags.length}
+      <div class="flex flex-wrap gap-1.5">
+        {#if owner && item.is_private}<span class="tag"><LockKeyhole size={13} /> Private</span>{/if}
+        {#each item.tags as tag}<span class="tag">{tag}</span>{/each}
+      </div>
     {/if}
     {#if item.notes}<p class="item-notes">{item.notes}</p>{/if}
     {#if item.is_purchased}
