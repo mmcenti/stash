@@ -3,11 +3,11 @@
   import { X } from '@lucide/svelte';
   import type { Snippet } from 'svelte';
 
-  let { open = $bindable(false), title, description, children }:
-    { open?: boolean; title: string; description?: string; children: Snippet } = $props();
+  let { open = $bindable(false), title, description, children, canClose }:
+    { open?: boolean; title: string; description?: string; children: Snippet; canClose?: () => boolean } = $props();
 </script>
 
-<Dialog.Root bind:open>
+<Dialog.Root bind:open={() => open, (value) => { if (value || !canClose || canClose()) open = value; }}>
   <Dialog.Portal>
     <Dialog.Overlay class="modal-overlay" />
     <Dialog.Content class="modal-panel" aria-describedby={description ? undefined : ''}>

@@ -1,11 +1,10 @@
 <script lang="ts">
-  import { goto } from '$app/navigation';
-  import { Popover } from 'bits-ui';
+  import { beforeNavigate, goto } from '$app/navigation';
   import {
-    ArrowDown, ArrowUp, ArrowUpRight, Bookmark, ChevronDown, Copy, Gift, Link2, LockKeyhole, Pencil, Plus,
-    RefreshCw, Settings, Trash2, UserPlus, X
+    ArrowDown, ArrowUp, ArrowUpRight, Bookmark, Check, ChevronDown, Copy, Gift, Link2, LockKeyhole, Pencil, Plus,
+    RefreshCw, Settings, Share2, Trash2, UserPlus, X
   } from '@lucide/svelte';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import Brand from '#lib/components/Brand.svelte';
   import Empty from '#lib/components/Empty.svelte';
   import ItemCard from '#lib/components/ItemCard.svelte';
@@ -14,7 +13,7 @@
   import Toast from '#lib/components/Toast.svelte';
   import Button from '#lib/components/ui/Button.svelte';
   import Modal from '#lib/components/ui/Modal.svelte';
-  import { api, APIError, isProductLink, message, type FullWishlist, type Item, type Metadata, type Wishlist } from '#lib/stash.ts';
+  import { api, APIError, isProductLink, message, ownerPurchaseVisibility, productDetailsResult, type DeletedItem, type FullWishlist, type Item, type Metadata, type Wishlist } from '#lib/stash.ts';
 
   import { applyProfileTheme, type Profile } from '#lib/theme.ts';
 
@@ -27,6 +26,21 @@
   let error = $state('');
   let notice = $state<{ message: string }>();
   let settings = $state(false);
+  let shareModal = $state(false);
+  let shareMessage = $state('');
+  let shareError = $state('');
+  let shareInput = $state<HTMLInputElement>();
+  let canNativeShare = $state(false);
+  let regenerating = $state(false);
+  let origin = $state('');
+  let gettingStarted = $state<{ listID: string; shared: boolean }>();
+  let checklistKey = $derived(user ? 'stash_first_wishlist:' + user.id : '');
+  let hasSharedGift = $derived(!!list?.items.some((item) => !item.is_private));
+  let quickInput = $state<HTMLInputElement>();
+  let quickEditor = $state<HTMLElement>();
+  let now = $state(0);
+  let deletedItems = $derived((list?.recently_deleted ?? []).filter((item) => Date.parse(item.deleted_at) + 600_000 > now));
+  let restoring = $state('');
   let listModal = $state(false);
   let inviteModal = $state(false);
   let editModal = $state(false);
@@ -48,12 +62,39 @@
   let quickPending = $state(false);
   let quickWarning = $state('');
   let quickDraft = $state<Partial<Item>>();
+  let quickDirty = $state(false);
+  let quickSaving = $state(false);
+  let quickRequest = 0;
+  let editDirty = $state(false);
+  let editSaving = $state(false);
   let editing = $state<Item>();
   let moving = $state(false);
   let shareURL = $derived(list ? '/w/' + list.share_slug : '');
+  let absoluteShareURL = $derived(shareURL && origin + shareURL);
   let listPath = $derived('/api/app/wishlists/' + selected);
+  let settingsDirty = $derived(!!list && settings && (title !== list.title || description !== list.description ||
+    showPurchased !== list.show_purchased_status || revealDetails !== list.reveal_buyer_details));
+  let hasQuickDraft = $derived(quickDirty || !!product.trim() || !!quickDraft?.title || !!quickDraft?.url);
+  let listDraftDirty = $derived(listModal && !!(title.trim() || description.trim()));
+  let unsaved = $derived(hasQuickDraft || (editModal && editDirty) || settingsDirty || listDraftDirty);
 
-  onMount(() => { void bootstrap(); });
+  beforeNavigate(({ willUnload, cancel }) => {
+    if (!unsaved) return;
+    if (willUnload || !confirmDiscard(true)) cancel();
+  });
+
+  $effect(() => {
+    if (gettingStarted?.listID && gettingStarted.listID === list?.id && gettingStarted.shared && hasSharedGift) {
+      saveChecklist(undefined);
+    }
+  });
+
+  onMount(() => {
+    void bootstrap();
+    now = Date.now();
+    const clock = window.setInterval(() => { now = Date.now(); }, 1000);
+    return () => window.clearInterval(clock);
+  });
 
   function notify(message: string) {
     notice = { message };
@@ -64,7 +105,17 @@
     try {
       [user, lists] = await Promise.all([api<Profile>('/api/app/me'), api<Wishlist[]>('/api/app/wishlists')]);
       applyProfileTheme(user);
+      let existingChecklist: string | null = null;
+      try { existingChecklist = localStorage.getItem(checklistKey); } catch { /* Storage may be disabled. */ }
       if (lists.length) await selectList(lists[0].id);
+      if (existingChecklist && existingChecklist !== 'done') {
+        let checklist: typeof gettingStarted;
+        try { checklist = JSON.parse(existingChecklist); } catch { /* Start fresh if progress cannot be read. */ }
+        if (checklist && lists.some((entry) => entry.id === checklist?.listID)) gettingStarted = checklist;
+        else if (!lists.length) gettingStarted = { listID: '', shared: false };
+      } else if (!existingChecklist && (!lists.length || (lists.length === 1 && !list?.items.length))) {
+        gettingStarted = { listID: list?.id ?? '', shared: false };
+      }
     } catch (cause) {
       if (cause instanceof APIError && cause.status === 401) await goto('/login', { replaceState: true });
       else error = message(cause);
@@ -81,9 +132,7 @@
   async function selectList(id: string) {
     selected = id;
     list = undefined;
-    quickDraft = undefined;
-    quickWarning = '';
-    product = '';
+    clearQuickDraft();
     notice = undefined;
     error = '';
     loadingList = true;
@@ -96,9 +145,49 @@
     }
   }
 
+  function confirmDiscard(dirty: boolean) {
+    return !dirty || window.confirm('Discard your unsaved changes?');
+  }
+
+  function clearQuickDraft() {
+    quickRequest++;
+    quickDraft = undefined;
+    quickWarning = '';
+    quickDirty = false;
+    quickPending = false;
+    product = '';
+  }
+
+  function closeQuickDraft() {
+    if (quickSaving || !confirmDiscard(hasQuickDraft)) return;
+    clearQuickDraft();
+    void focusQuickAdd();
+  }
+
+  async function focusQuickAdd() {
+    await tick();
+    (quickInput ?? quickEditor?.querySelector('input'))?.focus();
+  }
+
+  function changeList(event: Event) {
+    const select = event.currentTarget as HTMLSelectElement;
+    if (quickSaving || !confirmDiscard(hasQuickDraft)) {
+      select.value = selected;
+      return;
+    }
+    void selectList(select.value);
+  }
+
+  function saveChecklist(progress: typeof gettingStarted) {
+    gettingStarted = progress;
+    try { localStorage.setItem(checklistKey, progress ? JSON.stringify(progress) : 'done'); } catch { /* Storage may be disabled. */ }
+  }
+
   async function logout() {
+    if (quickSaving || !confirmDiscard(unsaved)) return;
     try {
       await api('/api/auth/logout', 'POST');
+      clearQuickDraft();
       await goto('/login', { replaceState: true });
     } catch (cause) {
       error = message(cause);
@@ -106,6 +195,8 @@
   }
 
   function createList() {
+    if (quickSaving || !confirmDiscard(hasQuickDraft)) return;
+    clearQuickDraft();
     title = '';
     description = '';
     formError = '';
@@ -121,6 +212,7 @@
       const created = await api<Wishlist>('/api/app/wishlists', 'POST', { title, description });
       lists = [created, ...lists];
       listModal = false;
+      if (gettingStarted && !gettingStarted.listID) saveChecklist({ listID: created.id, shared: false });
       await selectList(created.id);
       notify('Wishlist created.');
     } catch (cause) {
@@ -130,9 +222,9 @@
     }
   }
 
-  function settingsChanged(open: boolean) {
-    settings = open;
-    if (!open || !list) return;
+  function openSettings() {
+    if (!list) return;
+    settings = true;
     title = list.title;
     description = list.description;
     showPurchased = list.show_purchased_status;
@@ -151,8 +243,8 @@
         title, description, show_purchased_status: showPurchased, reveal_buyer_details: revealDetails
       });
       lists = lists.map((entry) => entry.id === id ? updated : entry);
-      await reload(id);
       settings = false;
+      await reload(id);
       notify('Wishlist settings saved.');
     } catch (cause) {
       formError = message(cause);
@@ -161,14 +253,46 @@
     }
   }
 
+  function openShare() {
+    origin = location.origin;
+    canNativeShare = typeof navigator.share === 'function' &&
+      (typeof navigator.canShare !== 'function' || navigator.canShare({ url: origin + shareURL }));
+    shareMessage = '';
+    shareError = '';
+    regenerating = false;
+    shareModal = true;
+  }
+
+  function linkShared(id: string) {
+    if (gettingStarted?.listID === id) saveChecklist({ listID: id, shared: true });
+  }
+
   async function copyLink() {
-    if (!shareURL) return;
+    const id = selected;
+    shareError = '';
     try {
-      await navigator.clipboard.writeText(location.origin + shareURL);
-      notify('Share link copied.');
-      formError = '';
+      await navigator.clipboard.writeText(absoluteShareURL);
+      shareMessage = 'Wishlist link copied.';
+      linkShared(id);
     } catch {
-      formError = 'Your browser blocked copying. Open the share page and copy its address.';
+      shareMessage = 'Couldn’t copy automatically. The link is selected so you can copy it.';
+      shareInput?.focus();
+      shareInput?.select();
+      shareInput?.setSelectionRange(0, absoluteShareURL.length);
+    }
+  }
+
+  async function nativeShare() {
+    const id = selected;
+    shareError = '';
+    try {
+      await navigator.share({ title: list?.title, url: absoluteShareURL });
+      shareMessage = 'Wishlist link sent to your sharing app.';
+      linkShared(id);
+    } catch (cause) {
+      if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
+        shareError = 'Couldn’t open sharing. You can copy the link instead.';
+      }
     }
   }
 
@@ -195,25 +319,34 @@
     }
   }
 
-  function rotateLink() {
-    settings = false;
+  async function rotateLink() {
+    if (busy || !list) return;
+    busy = true;
+    shareMessage = '';
+    shareError = '';
     const id = selected;
-    ask('Regenerate share link?', 'The current link will stop working immediately. Anyone you’ve shared it with will need the new link.', 'Regenerate link', false, async () => {
-      const updated = await api<Wishlist>('/api/app/wishlists/' + id + '/regenerate-slug', 'POST');
+    try {
+      const updated = await api<Wishlist>(listPath + '/regenerate-slug', 'POST');
       lists = lists.map((entry) => entry.id === id ? updated : entry);
-      await reload(id);
-      confirmation = false;
-      notify('New share link ready.');
-    });
+      if (list?.id === id) list = { ...list, ...updated };
+      regenerating = false;
+      shareMessage = 'New link ready to share.';
+      if (gettingStarted?.listID === id) saveChecklist({ listID: id, shared: false });
+    } catch (cause) {
+      shareError = message(cause);
+    } finally {
+      busy = false;
+    }
   }
 
   function removeList() {
-    if (!list) return;
+    if (!list || quickSaving || !confirmDiscard(settingsDirty || hasQuickDraft)) return;
     const id = selected;
     settings = false;
     ask('Delete this wishlist?', 'All items and purchase records in this list will be deleted, and its share link will stop working.', 'Delete wishlist', true, async () => {
       await api('/api/app/wishlists/' + id, 'DELETE');
       lists = lists.filter((entry) => entry.id !== id);
+      if (gettingStarted?.listID === id) saveChecklist(lists.length ? undefined : { listID: '', shared: false });
       confirmation = false;
       await selectList(lists[0]?.id ?? '');
       notify('Wishlist deleted.');
@@ -246,29 +379,32 @@
   async function quickAdd(raw: string) {
     const value = raw.trim();
     if (quickPending || !list) return;
-    const id = selected;
-    quickDraft = undefined;
+    const request = ++quickRequest;
     quickWarning = '';
     product = '';
     if (!isProductLink(value)) {
       quickDraft = { title: value };
+      void focusQuickAdd();
       return;
     }
     product = value;
     quickPending = true;
     try {
       const data = await api<Metadata>('/api/app/scrape', 'POST', { url: value });
-      if (id === selected) {
+      if (request === quickRequest) {
         quickDraft = { url: value, title: data.title || data.suggested_title, image_url: data.image_url, price_cents: data.price_cents };
-        quickWarning = data.warning ?? '';
+        quickWarning = productDetailsResult(data);
       }
     } catch (cause) {
-      if (id === selected) {
+      if (request === quickRequest) {
         quickDraft = { url: value };
         quickWarning = message(cause);
       }
     } finally {
-      quickPending = false;
+      if (request === quickRequest) {
+        quickPending = false;
+        void focusQuickAdd();
+      }
     }
   }
 
@@ -281,9 +417,15 @@
 
   async function itemSaved(edited: boolean) {
     const id = selected;
-    quickDraft = undefined;
-    product = '';
-    editModal = false;
+    if (edited) {
+      editModal = false;
+      editDirty = false;
+      editing = undefined;
+    } else {
+      clearQuickDraft();
+      quickSaving = false;
+      void focusQuickAdd();
+    }
     notify(edited ? 'Item updated.' : 'Item added to your wishlist.');
     try { await reload(id); } catch (cause) { error = message(cause); }
   }
@@ -324,7 +466,22 @@
       notify('Item deleted.');
       await reload(id);
     }
-    ask('Delete item?', '“' + item.title + '” will be removed from this wishlist.', 'Delete item', true, () => remove(false));
+    ask('Delete item?', '“' + item.title + '” will be removed from this wishlist. You can undo this for 10 minutes.', 'Delete item', true, () => remove(false));
+  }
+  async function restoreItem(item: DeletedItem) {
+    if (restoring) return;
+    const listID = selected;
+    restoring = item.id;
+    error = '';
+    try {
+      await api('/api/app/items/' + item.id + '/restore', 'POST');
+      notify('Item restored.');
+      await reload(listID);
+    } catch (cause) {
+      error = message(cause);
+    } finally {
+      restoring = '';
+    }
   }
 </script>
 
@@ -348,7 +505,7 @@
       <div class="workspace-title"><Bookmark size={18} /> My wishlists</div>
       {#if lists.length}
         <label class="list-select"><span class="sr-only">Select wishlist</span>
-          <select value={selected} onchange={(event) => { void selectList(event.currentTarget.value); }}>
+          <select value={selected} onchange={changeList}>
             {#each lists as entry (entry.id)}<option value={entry.id}>{entry.title}</option>{/each}
           </select>
           <ChevronDown size={15} />
@@ -357,6 +514,20 @@
       <Button onclick={createList}><Plus size={16} /> New wishlist</Button>
     </div>
     {#if error}<p class="error mb-4" role="alert">{error}</p>{/if}
+    {#if gettingStarted && (!gettingStarted.listID || gettingStarted.listID === selected)}
+      <section class="checklist" aria-label="First wishlist checklist">
+        <h2>Get your first wishlist ready</h2>
+        <ol>
+          <li>{#if list}<Check size={15} /> Wishlist created{:else}<Button onclick={createList}>Create a wishlist</Button>{/if}</li>
+          <li>{#if hasSharedGift}<Check size={15} /> Gift added
+            {:else if list}<Button onclick={focusQuickAdd}>Add a gift</Button>
+            {:else}Add a gift{/if}</li>
+          <li>{#if gettingStarted.shared}<Check size={15} /> Link copied or shared
+            {:else if list}<Button onclick={openShare}>Share your list</Button>
+            {:else}Share your list{/if}</li>
+        </ol>
+      </section>
+    {/if}
     {#if loadingList}
       <p class="muted" role="status">Opening wishlist…</p>
     {:else if list}
@@ -367,55 +538,33 @@
           {#if list.description}<p>{list.description}</p>{/if}
         </div>
         <div class="hero-actions">
-          <a class="button hero-link" href={shareURL} target="_blank" rel="noreferrer">View share page <ArrowUpRight size={16} /></a>
-          <Popover.Root open={settings} onOpenChange={settingsChanged}>
-            <Popover.Trigger class="button hero-settings"><Settings size={17} /> List settings</Popover.Trigger>
-            <Popover.Portal>
-              <Popover.Content class="settings-panel" align="end" sideOffset={8}>
-                <div class="popover-heading"><h2>List settings</h2><Popover.Close class="icon-button" aria-label="Close list settings"><X size={19} /></Popover.Close></div>
-                <form class="stack" onsubmit={saveSettings}>
-                  <label class="field">Wishlist title<input bind:value={title} required maxlength="200" /></label>
-                  <label class="field">Notes for gift givers<textarea bind:value={description} rows="2" maxlength="4000"></textarea></label>
-                  <div class="settings-group">
-                    <h3><Link2 size={16} /> Share link</h3>
-                    <div class="flex flex-wrap gap-2">
-                      <Button onclick={copyLink}><Copy size={15} /> Copy share link</Button>
-                      <Button variant="ghost" onclick={rotateLink}><RefreshCw size={15} /> Regenerate link</Button>
-                    </div>
-                  </div>
-                  <div class="settings-group">
-                    <h3><LockKeyhole size={16} /> Surprise Mode</h3>
-                    <label class="check-field"><input type="checkbox" bind:checked={showPurchased} /> Show purchased items</label>
-                    <label class="check-field"><input type="checkbox" bind:checked={revealDetails} disabled={!showPurchased} /> Reveal buyer &amp; order details</label>
-                  </div>
-                  {#if formError}<p class="error" role="alert">{formError}</p>{/if}
-                  <div class="modal-actions between">
-                    <Button variant="ghost" class="danger-text" onclick={removeList}><Trash2 size={16} /> Delete list</Button>
-                    <Button variant="accent" disabled={busy} type="submit">Save settings</Button>
-                  </div>
-                </form>
-              </Popover.Content>
-            </Popover.Portal>
-          </Popover.Root>
+          <Button variant="accent" onclick={openShare}><Share2 size={17} /> Share wishlist</Button>
+          <Button class="hero-link" onclick={openSettings}><Settings size={17} /> List settings</Button>
         </div>
       </section>
 
-      <form class="quick-add" onsubmit={(event) => { event.preventDefault(); void quickAdd(product); }}>
+      {#if !quickDraft}<form class="quick-add" onsubmit={(event) => { event.preventDefault(); void quickAdd(product); }}>
         <label class="quick-label" for="quick-product"><span class="quick-icon"><Link2 size={20} /></span><span class="quick-label-text">Quick add</span></label>
-        <input id="quick-product" bind:value={product} onpaste={pasteProduct} placeholder="Paste a product link or type an item name..." disabled={quickPending} />
+        <input id="quick-product" bind:this={quickInput} bind:value={product} onpaste={pasteProduct} placeholder="Paste a product link or type an item name..." disabled={quickPending} />
         <Button variant="accent" type="submit" disabled={quickPending}>
           {#if quickPending}<RefreshCw size={17} class="spin" /> Fetching…{:else}<Plus size={18} /> Add item{/if}
         </Button>
-      </form>
+      </form>{/if}
       {#if quickDraft}
-        <section class="quick-editor">
-          <div class="popover-heading"><h2>New item</h2><button class="icon-button" aria-label="Close item form" onclick={() => { quickDraft = undefined; product = ''; }}><X size={19} /></button></div>
+        <section class="quick-editor" bind:this={quickEditor}>
+          <div class="popover-heading"><h2>New item</h2><button class="icon-button" aria-label="Close item form" onclick={closeQuickDraft} disabled={quickSaving}><X size={19} /></button></div>
           {#key quickDraft}
             <ItemEditor initial={quickDraft} initialWarning={quickWarning} endpoint={listPath + '/items'} editing={false} position={list.items.filter((item) => !item.is_favorite).length + 1}
-              saved={() => itemSaved(false)} cancel={() => { quickDraft = undefined; product = ''; }} />
+              items={list.items} bind:dirty={quickDirty} bind:pending={quickSaving} saved={() => itemSaved(false)} cancel={closeQuickDraft} />
           {/key}
         </section>
       {/if}
+      {#each deletedItems as item (item.id)}
+        <div class="notice restore-row">
+          <span>“{item.title}” was deleted.</span>
+          <Button onclick={() => restoreItem(item)} disabled={!!restoring} aria-label={'Undo deletion of ' + item.title}>Undo deletion</Button>
+        </div>
+      {/each}
       <div class="section-heading">
         <div><h2>Gift ideas</h2><p class="muted">{list.items.length} {list.items.length === 1 ? 'item' : 'items'} on this list. Top Picks appear first; use the arrows to arrange each group.</p></div>
         {#if !list.show_purchased_status}<span class="private-label"><LockKeyhole size={14} /> Surprise Mode on</span>{/if}
@@ -425,7 +574,7 @@
           {#each list.items as item (item.id)}
             <ItemCard {item} owner>
               {#snippet actions()}
-                <Button onclick={() => { editing = item; editModal = true; }}><Pencil size={15} /> Edit</Button>
+                <Button onclick={() => { editing = item; editDirty = false; editSaving = false; editModal = true; }}><Pencil size={15} /> Edit</Button>
                 <Button aria-label={'Move ' + item.title + ' up'} disabled={moving || groupPosition(item) === 1} onclick={() => moveItem(item, -1)}><ArrowUp size={15} /> Move up</Button>
                 <Button aria-label={'Move ' + item.title + ' down'} disabled={moving || groupPosition(item) === list?.items.filter((entry) => entry.is_favorite === item.is_favorite).length} onclick={() => moveItem(item, 1)}><ArrowDown size={15} /> Move down</Button>
                 <Button variant="ghost" aria-label={'Delete ' + item.title} onclick={() => removeItem(item)}><Trash2 size={16} /></Button>
@@ -446,12 +595,12 @@
 
 <Toast bind:notice />
 
-<Modal bind:open={listModal} title="New wishlist">
+<Modal bind:open={listModal} title="New wishlist" canClose={() => !busy && confirmDiscard(listDraftDirty)}>
   <form class="stack" onsubmit={saveList}>
     <label class="field">Wishlist title<input bind:value={title} required maxlength="200" placeholder="Birthday wishlist" /></label>
     <label class="field">Notes for gift givers<textarea bind:value={description} maxlength="4000" rows="3" placeholder="Sizes, preferences, or a little note"></textarea></label>
     {#if formError}<p class="error" role="alert">{formError}</p>{/if}
-    <div class="modal-actions"><Button onclick={() => { listModal = false; }}>Cancel</Button><Button variant="accent" type="submit" disabled={busy}>Create wishlist</Button></div>
+    <div class="modal-actions"><Button onclick={() => { if (confirmDiscard(listDraftDirty)) listModal = false; }} disabled={busy}>Cancel</Button><Button variant="accent" type="submit" disabled={busy}>Create wishlist</Button></div>
   </form>
 </Modal>
 
@@ -464,11 +613,11 @@
   </form>
 </Modal>
 
-<Modal bind:open={editModal} title="Edit item">
+<Modal bind:open={editModal} title="Edit item" canClose={() => !editSaving && confirmDiscard(editDirty)}>
   {#if editing}
     {#key editing.id}
       <ItemEditor initial={editing} endpoint={'/api/app/items/' + editing.id} editing={true} position={groupPosition(editing)}
-        saved={() => itemSaved(true)} cancel={() => { editModal = false; }} />
+        bind:dirty={editDirty} bind:pending={editSaving} saved={() => itemSaved(true)} cancel={() => { if (confirmDiscard(editDirty)) editModal = false; }} />
     {/key}
   {/if}
 </Modal>
@@ -479,4 +628,54 @@
     <Button onclick={() => { confirmation = false; }}>Cancel</Button>
     <Button variant={danger ? 'danger' : 'accent'} onclick={confirm} disabled={busy}>{confirmLabel}</Button>
   </div>
+</Modal>
+
+
+<Modal bind:open={shareModal} title="Share wishlist" canClose={() => !busy}
+  description="Anyone with this link can view the shared wishlist and mark gifts purchased.">
+  <div class="stack">
+    <label class="field">Wishlist link
+      <input type="url" readonly value={absoluteShareURL} bind:this={shareInput} oncopy={() => linkShared(selected)} />
+    </label>
+    <div class="flex flex-wrap gap-2">
+      <Button variant="accent" onclick={copyLink} disabled={busy}><Copy size={16} /> Copy link</Button>
+      {#if canNativeShare}<Button onclick={nativeShare} disabled={busy}><Share2 size={16} /> Share…</Button>{/if}
+      <a class="button button-outline" href={shareURL} target="_blank" rel="noreferrer">Preview shared wishlist <ArrowUpRight size={16} /></a>
+    </div>
+    <div role="status" aria-atomic="true">{#if shareMessage}<p class="notice">{shareMessage}</p>{/if}</div>
+    {#if shareError}<p class="error" role="alert">{shareError}</p>{/if}
+    {#if regenerating}
+      <p class="notice">The current link will stop working immediately. Anyone you’ve shared it with will need the new link.</p>
+      <div class="modal-actions">
+        <Button onclick={() => { regenerating = false; }} disabled={busy}>Cancel</Button>
+        <Button variant="danger" onclick={rotateLink} disabled={busy}>Regenerate link</Button>
+      </div>
+    {:else}
+      <div class="modal-actions"><Button variant="ghost" onclick={() => { regenerating = true; }}><RefreshCw size={15} /> Regenerate link</Button></div>
+    {/if}
+  </div>
+</Modal>
+
+<Modal bind:open={settings} title="List settings" canClose={() => !busy && confirmDiscard(settingsDirty)}>
+  <form class="stack" onsubmit={saveSettings}>
+    <label class="field">Wishlist title<input bind:value={title} required maxlength="200" /></label>
+    <label class="field">Notes for gift givers<textarea bind:value={description} rows="2" maxlength="4000"></textarea></label>
+    <fieldset class="settings-group">
+      <legend><LockKeyhole size={16} /> Surprise Mode</legend>
+      <label class="check-field"><input type="radio" bind:group={showPurchased} value={false} /> Keep purchases a surprise</label>
+      <label class="check-field"><input type="radio" bind:group={showPurchased} value={true} /> Let me see what’s been purchased</label>
+      {#if showPurchased}
+        <label class="check-field buyer-setting"><input type="checkbox" bind:checked={revealDetails} /> Also show me buyer, store, and order details</label>
+      {/if}
+      <p class="muted">Gift givers can see how many are still available. {ownerPurchaseVisibility(showPurchased, revealDetails)}</p>
+    </fieldset>
+    {#if formError}<p class="error" role="alert">{formError}</p>{/if}
+    <div class="modal-actions between">
+      <Button variant="ghost" class="danger-text" onclick={removeList} disabled={busy}><Trash2 size={16} /> Delete list</Button>
+      <div class="flex flex-wrap gap-2">
+        <Button onclick={() => { if (confirmDiscard(settingsDirty)) settings = false; }} disabled={busy}>Cancel</Button>
+        <Button type="submit" variant="accent" disabled={busy}>Save settings</Button>
+      </div>
+    </div>
+  </form>
 </Modal>

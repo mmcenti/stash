@@ -59,6 +59,7 @@ func (a *App) Routes(frontend http.Handler) http.Handler {
 		r.Post("/wishlists/{id}/items", a.addItem)
 		r.Patch("/items/{id}", a.updateItem)
 		r.Delete("/items/{id}", a.deleteItem)
+		r.Post("/items/{id}/restore", a.restoreItem)
 		r.Post("/scrape", a.scrape)
 	})
 	r.Route("/api/w/{slug}", func(r chi.Router) {

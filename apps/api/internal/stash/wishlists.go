@@ -29,27 +29,41 @@ func listView(list stashdb.Wishlist) wishlistView {
 	return wishlistView{list.ID, list.Title, list.Description.String, list.ShareSlug, list.ShowPurchasedStatus, list.RevealBuyerDetails}
 }
 
+type purchaseView struct {
+	ID          string    `json:"id,omitempty"`
+	Quantity    int64     `json:"quantity"`
+	Version     int64     `json:"version,omitempty"`
+	PurchasedAt time.Time `json:"purchased_at"`
+	BuyerName   string    `json:"buyer_name,omitempty"`
+	StoreName   string    `json:"store_name,omitempty"`
+	OrderNumber string    `json:"order_number,omitempty"`
+}
+
 type itemView struct {
-	ID            string     `json:"id"`
-	Title         string     `json:"title"`
-	URL           string     `json:"url"`
-	ImageURL      string     `json:"image_url"`
-	PriceCents    *int64     `json:"price_cents"`
-	Notes         string     `json:"notes"`
-	Tags          []string   `json:"tags"`
-	IsFavorite    bool       `json:"is_favorite"`
-	IsPrivate     bool       `json:"is_private,omitempty"`
-	SortOrder     int64      `json:"sort_order"`
-	IsPurchased   bool       `json:"is_purchased"`
-	PurchasedByMe bool       `json:"is_purchased_by_me,omitempty"`
-	BuyerName     string     `json:"buyer_name,omitempty"`
-	StoreName     string     `json:"store_name,omitempty"`
-	OrderNumber   string     `json:"order_number,omitempty"`
-	PurchasedAt   *time.Time `json:"purchased_at,omitempty"`
+	Quantity      int64          `json:"quantity"`
+	Remaining     *int64         `json:"quantity_remaining,omitempty"`
+	MyPurchaseID  string         `json:"my_purchase_id,omitempty"`
+	Purchases     []purchaseView `json:"purchases,omitempty"`
+	ID            string         `json:"id"`
+	Title         string         `json:"title"`
+	URL           string         `json:"url"`
+	ImageURL      string         `json:"image_url"`
+	PriceCents    *int64         `json:"price_cents"`
+	Notes         string         `json:"notes"`
+	Tags          []string       `json:"tags"`
+	IsFavorite    bool           `json:"is_favorite"`
+	IsPrivate     bool           `json:"is_private,omitempty"`
+	SortOrder     int64          `json:"sort_order"`
+	IsPurchased   bool           `json:"is_purchased"`
+	PurchasedByMe bool           `json:"is_purchased_by_me,omitempty"`
+	BuyerName     string         `json:"buyer_name,omitempty"`
+	StoreName     string         `json:"store_name,omitempty"`
+	OrderNumber   string         `json:"order_number,omitempty"`
+	PurchasedAt   *time.Time     `json:"purchased_at,omitempty"`
 }
 
 func commonItem(item stashdb.Item) itemView {
-	view := itemView{ID: item.ID, Title: item.Title, URL: item.Url.String, ImageURL: item.ImageUrl.String,
+	view := itemView{ID: item.ID, Quantity: item.Quantity, Title: item.Title, URL: item.Url.String, ImageURL: item.ImageUrl.String,
 		Notes: item.Notes.String, IsFavorite: item.IsFavorite, SortOrder: item.SortOrder, Tags: []string{}}
 	_ = json.Unmarshal([]byte(item.Tags.String), &view.Tags)
 	if item.PriceCents.Valid {
@@ -58,19 +72,47 @@ func commonItem(item stashdb.Item) itemView {
 	return view
 }
 
-func ownerItem(item stashdb.Item, list stashdb.Wishlist) itemView {
+func (view *itemView) addAvailability(purchases []stashdb.Purchase) {
+	var purchased int64
+	for _, purchase := range purchases {
+		purchased += purchase.Quantity
+	}
+	remaining := max(0, view.Quantity-purchased)
+	view.Remaining = &remaining
+	view.IsPurchased = remaining == 0
+}
+
+func ownerItem(item stashdb.Item, list stashdb.Wishlist, purchases []stashdb.Purchase) itemView {
 	view := commonItem(item)
 	view.IsPrivate = item.IsPrivate
-	if list.ShowPurchasedStatus {
-		view.IsPurchased = item.IsPurchased
-		if item.PurchasedAt.Valid {
-			view.PurchasedAt = &item.PurchasedAt.Time
+	if !list.ShowPurchasedStatus {
+		return view
+	}
+	view.addAvailability(purchases)
+	if len(purchases) > 0 {
+		view.PurchasedAt = &purchases[0].PurchasedAt
+	}
+	if list.RevealBuyerDetails {
+		for _, purchase := range purchases {
+			view.Purchases = append(view.Purchases, purchaseView{
+				Quantity: purchase.Quantity, PurchasedAt: purchase.PurchasedAt,
+				BuyerName: purchase.BuyerName.String, StoreName: purchase.StoreName.String, OrderNumber: purchase.OrderNumber.String,
+			})
 		}
-		if list.RevealBuyerDetails {
-			view.BuyerName, view.StoreName, view.OrderNumber = item.BuyerName.String, item.StoreName.String, item.OrderNumber.String
+		if len(view.Purchases) == 1 {
+			purchase := view.Purchases[0]
+			view.BuyerName, view.StoreName, view.OrderNumber = purchase.BuyerName, purchase.StoreName, purchase.OrderNumber
 		}
 	}
 	return view
+}
+
+func purchasesByItem(purchases []stashdb.Purchase) map[string][]stashdb.Purchase {
+	result := make(map[string][]stashdb.Purchase)
+	for _, purchase := range purchases {
+		result[purchase.ItemID] = append(result[purchase.ItemID], purchase)
+	}
+	return result
 }
 
 func slug() (string, error) {
@@ -174,18 +216,42 @@ func (a *App) wishlist(w http.ResponseWriter, r *http.Request) {
 		databaseError(w, err)
 		return
 	}
+	deleted, err := q.RecentlyDeletedItems(ctx, list.ID)
+	if err != nil {
+		databaseError(w, err)
+		return
+	}
+	type deletedItem struct {
+		ID        string    `json:"id"`
+		Title     string    `json:"title"`
+		DeletedAt time.Time `json:"deleted_at"`
+	}
+	recentlyDeleted := make([]deletedItem, 0, len(deleted))
+	for _, item := range deleted {
+		recentlyDeleted = append(recentlyDeleted, deletedItem{item.ID, item.Title, item.DeletedAt.Time})
+	}
+	var purchases []stashdb.Purchase
+	if list.ShowPurchasedStatus {
+		purchases, err = q.ListPurchases(ctx, list.ID)
+		if err != nil {
+			databaseError(w, err)
+			return
+		}
+	}
+	byItem := purchasesByItem(purchases)
 	if err := tx.Commit(); err != nil {
 		databaseError(w, err)
 		return
 	}
 	views := make([]itemView, 0, len(items))
 	for _, item := range items {
-		views = append(views, ownerItem(item, list))
+		views = append(views, ownerItem(item, list, byItem[item.ID]))
 	}
 	writeJSON(w, 200, struct {
 		wishlistView
-		Items []itemView `json:"items"`
-	}{listView(list), views})
+		Items           []itemView    `json:"items"`
+		RecentlyDeleted []deletedItem `json:"recently_deleted"`
+	}{listView(list), views, recentlyDeleted})
 }
 
 func (a *App) updateWishlist(w http.ResponseWriter, r *http.Request) {
@@ -255,6 +321,7 @@ type itemInput struct {
 	URL        *string         `json:"url"`
 	ImageURL   *string         `json:"image_url"`
 	PriceCents json.RawMessage `json:"price_cents"`
+	Quantity   json.RawMessage `json:"quantity"`
 	Notes      *string         `json:"notes"`
 	Tags       *[]string       `json:"tags"`
 	IsFavorite *bool           `json:"is_favorite"`
@@ -300,7 +367,18 @@ func webURL(raw string) (*url.URL, error) {
 	return u, nil
 }
 
+const maxQuantity = 9999
+
+func validQuantity(value int64) bool { return value >= 1 && value <= maxQuantity }
+
 func (p itemInput) apply(item *stashdb.Item) error {
+	if p.Quantity != nil {
+		var quantity int64
+		if err := json.Unmarshal(p.Quantity, &quantity); err != nil || !validQuantity(quantity) {
+			return errors.New("enter a whole quantity from 1 to 9,999")
+		}
+		item.Quantity = quantity
+	}
 	if p.Title != nil {
 		item.Title = strings.TrimSpace(*p.Title)
 	}
@@ -370,7 +448,7 @@ func (a *App) addItem(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input, false) {
 		return
 	}
-	var item stashdb.Item
+	item := stashdb.Item{Quantity: 1}
 	if err := input.apply(&item); err != nil {
 		invalid(w, err.Error())
 		return
@@ -390,7 +468,7 @@ func (a *App) addItem(w http.ResponseWriter, r *http.Request) {
 	}
 	item, err = q.AddItem(ctx, stashdb.AddItemParams{ID: uuid.NewString(), WishlistID: list.ID, Title: item.Title,
 		Url: item.Url, ImageUrl: item.ImageUrl, PriceCents: item.PriceCents, Notes: item.Notes, Tags: item.Tags,
-		IsFavorite: item.IsFavorite, SortOrder: item.SortOrder, IsPrivate: item.IsPrivate})
+		IsFavorite: item.IsFavorite, SortOrder: item.SortOrder, IsPrivate: item.IsPrivate, Quantity: item.Quantity})
 	if err == nil && input.Position != nil {
 		err = placeItem(r, tx, q, item, *input.Position)
 	}
@@ -401,7 +479,7 @@ func (a *App) addItem(w http.ResponseWriter, r *http.Request) {
 		databaseError(w, err)
 		return
 	}
-	writeJSON(w, 201, ownerItem(item, list))
+	writeJSON(w, 201, ownerItem(item, list, nil))
 }
 
 func (a *App) updateItem(w http.ResponseWriter, r *http.Request) {
@@ -434,9 +512,13 @@ func (a *App) updateItem(w http.ResponseWriter, r *http.Request) {
 	}
 	item, err = q.UpdateItem(ctx, stashdb.UpdateItemParams{ID: item.ID, OwnerID: user, Title: item.Title,
 		Url: item.Url, ImageUrl: item.ImageUrl, PriceCents: item.PriceCents, Notes: item.Notes, Tags: item.Tags,
-		IsFavorite: item.IsFavorite, SortOrder: item.SortOrder, IsPrivate: item.IsPrivate})
+		IsFavorite: item.IsFavorite, SortOrder: item.SortOrder, IsPrivate: item.IsPrivate, Quantity: item.Quantity})
 	if err == nil && input.Position != nil {
 		err = placeItem(r, tx, q, item, *input.Position)
+	}
+	var purchases []stashdb.Purchase
+	if err == nil && list.ShowPurchasedStatus {
+		purchases, err = q.ItemPurchases(ctx, item.ID)
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -445,7 +527,7 @@ func (a *App) updateItem(w http.ResponseWriter, r *http.Request) {
 		databaseError(w, err)
 		return
 	}
-	writeJSON(w, 200, ownerItem(item, list))
+	writeJSON(w, 200, ownerItem(item, list, purchases))
 }
 
 func (a *App) deleteItem(w http.ResponseWriter, r *http.Request) {
@@ -475,8 +557,27 @@ func (a *App) deleteItem(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "ITEM_SECRETLY_PURCHASED", "Someone has already marked this item purchased. Are you sure you want to delete it?")
 		return
 	}
+	if err := q.PurgeDeletedItems(ctx); err != nil {
+		databaseError(w, err)
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		databaseError(w, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (a *App) restoreItem(w http.ResponseWriter, r *http.Request) {
+	rows, err := a.q.RestoreItem(r.Context(), stashdb.RestoreItemParams{
+		ID: chi.URLParam(r, "id"), OwnerID: owner(r).ID,
+	})
+	if err != nil {
+		databaseError(w, err)
+		return
+	}
+	if rows == 0 {
+		fail(w, 404, "RESTORE_UNAVAILABLE", "This item can no longer be restored.")
 		return
 	}
 	w.WriteHeader(204)

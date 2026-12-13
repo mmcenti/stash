@@ -39,14 +39,23 @@ CREATE TABLE items (
     tags TEXT CHECK (tags IS NULL OR (json_valid(tags) AND json_type(tags) = 'array')),
     is_favorite BOOLEAN NOT NULL DEFAULT FALSE,
     sort_order INTEGER NOT NULL DEFAULT 0,
-    is_purchased BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    is_private BOOLEAN NOT NULL DEFAULT FALSE,
+    quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity BETWEEN 1 AND 9999),
+    deleted_at DATETIME
+);
+CREATE INDEX items_wishlist ON items(wishlist_id);
+
+CREATE TABLE purchases (
+    id TEXT PRIMARY KEY NOT NULL,
+    item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 9999),
+    buyer_token TEXT,
     buyer_name TEXT,
     store_name TEXT,
     order_number TEXT,
-    buyer_token TEXT,
-    purchased_at DATETIME,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    is_private BOOLEAN NOT NULL DEFAULT FALSE
+    purchased_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    version INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (item_id, buyer_token)
 );
-CREATE INDEX items_wishlist ON items(wishlist_id);

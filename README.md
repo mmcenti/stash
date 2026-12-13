@@ -67,7 +67,9 @@ Include `PUBLIC_ORIGIN`, `ADMIN_EMAILS`, `SESSION_SIGNING_KEY`, `EMAIL_FROM`, an
 
 For a custom hostname, add its Fly TLS certificate and publish the DNS records Fly provides. Set `PUBLIC_ORIGIN` in both Fly and GitHub Actions secrets to the custom HTTPS URL so sign-in links, browser requests, and deployment checks all use that hostname.
 
-Public URLs grant access to the list and its claim actions. Keep them within the intended group. Regenerating a link immediately invalidates the previous URL. The app stores purchase details in SQLite and shares order numbers only with the wishlist owner when both purchase visibility settings are enabled.
+Anyone with the unlisted link can view the shared wishlist and mark or undo purchases. Regenerating the link immediately invalidates the previous URL. A signed-in owner preview follows the list’s Surprise Mode settings. The app stores purchase details in SQLite and shares order numbers only with the wishlist owner when both purchase visibility settings are enabled.
+
+Each gift starts with a quantity of one. Gift givers can mark how many they bought and see how many are still available. Lowering the requested quantity keeps any purchases already recorded. Owners can restore a deleted item and its purchase history for 10 minutes. Expired deleted items are removed on startup or the next item deletion.
 
 ## License
 

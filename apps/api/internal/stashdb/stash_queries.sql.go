@@ -11,8 +11,8 @@ import (
 )
 
 const addItem = `-- name: AddItem :one
-INSERT INTO items (id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, is_private)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, is_purchased, buyer_name, store_name, order_number, buyer_token, purchased_at, created_at, updated_at, is_private
+INSERT INTO items (id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, is_private, quantity)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, created_at, updated_at, is_private, quantity, deleted_at
 `
 
 type AddItemParams struct {
@@ -27,6 +27,7 @@ type AddItemParams struct {
 	IsFavorite bool           `json:"is_favorite"`
 	SortOrder  int64          `json:"sort_order"`
 	IsPrivate  bool           `json:"is_private"`
+	Quantity   int64          `json:"quantity"`
 }
 
 func (q *Queries) AddItem(ctx context.Context, arg AddItemParams) (Item, error) {
@@ -42,6 +43,7 @@ func (q *Queries) AddItem(ctx context.Context, arg AddItemParams) (Item, error) 
 		arg.IsFavorite,
 		arg.SortOrder,
 		arg.IsPrivate,
+		arg.Quantity,
 	)
 	var i Item
 	err := row.Scan(
@@ -55,15 +57,11 @@ func (q *Queries) AddItem(ctx context.Context, arg AddItemParams) (Item, error) 
 		&i.Tags,
 		&i.IsFavorite,
 		&i.SortOrder,
-		&i.IsPurchased,
-		&i.BuyerName,
-		&i.StoreName,
-		&i.OrderNumber,
-		&i.BuyerToken,
-		&i.PurchasedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.IsPrivate,
+		&i.Quantity,
+		&i.DeletedAt,
 	)
 	return i, err
 }
@@ -86,6 +84,34 @@ func (q *Queries) AddMagicToken(ctx context.Context, arg AddMagicTokenParams) (i
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const addPurchase = `-- name: AddPurchase :exec
+INSERT INTO purchases (id, item_id, quantity, buyer_token, buyer_name, store_name, order_number)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+`
+
+type AddPurchaseParams struct {
+	ID          string         `json:"id"`
+	ItemID      string         `json:"item_id"`
+	Quantity    int64          `json:"quantity"`
+	BuyerToken  sql.NullString `json:"buyer_token"`
+	BuyerName   sql.NullString `json:"buyer_name"`
+	StoreName   sql.NullString `json:"store_name"`
+	OrderNumber sql.NullString `json:"order_number"`
+}
+
+func (q *Queries) AddPurchase(ctx context.Context, arg AddPurchaseParams) error {
+	_, err := q.db.ExecContext(ctx, addPurchase,
+		arg.ID,
+		arg.ItemID,
+		arg.Quantity,
+		arg.BuyerToken,
+		arg.BuyerName,
+		arg.StoreName,
+		arg.OrderNumber,
+	)
+	return err
 }
 
 const addUser = `-- name: AddUser :execrows
@@ -142,44 +168,6 @@ func (q *Queries) AddWishlist(ctx context.Context, arg AddWishlistParams) (Wishl
 	return i, err
 }
 
-const claimItem = `-- name: ClaimItem :execrows
-UPDATE items SET is_purchased = TRUE, buyer_name = ?1,
-store_name = CASE WHEN ?2 = 1 THEN ?3 ELSE store_name END,
-order_number = CASE WHEN ?4 = 1 THEN ?5 ELSE order_number END,
-buyer_token = ?6, purchased_at = COALESCE(purchased_at, CURRENT_TIMESTAMP),
-updated_at = CURRENT_TIMESTAMP
-WHERE items.id = ?7 AND items.wishlist_id IN (SELECT wishlists.id FROM wishlists WHERE wishlists.share_slug = ?8)
-AND is_private = FALSE AND (is_purchased = FALSE OR buyer_token = ?6)
-`
-
-type ClaimItemParams struct {
-	BuyerName sql.NullString `json:"buyer_name"`
-	SetStore  interface{}    `json:"set_store"`
-	NewStore  sql.NullString `json:"new_store"`
-	SetOrder  interface{}    `json:"set_order"`
-	NewOrder  sql.NullString `json:"new_order"`
-	Token     sql.NullString `json:"token"`
-	ID        string         `json:"id"`
-	Slug      string         `json:"slug"`
-}
-
-func (q *Queries) ClaimItem(ctx context.Context, arg ClaimItemParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, claimItem,
-		arg.BuyerName,
-		arg.SetStore,
-		arg.NewStore,
-		arg.SetOrder,
-		arg.NewOrder,
-		arg.Token,
-		arg.ID,
-		arg.Slug,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const consumeMagicToken = `-- name: ConsumeMagicToken :one
 UPDATE magic_tokens SET used_at = CURRENT_TIMESTAMP
 WHERE token_hash = ? AND used_at IS NULL AND expires_at > CURRENT_TIMESTAMP
@@ -194,10 +182,11 @@ func (q *Queries) ConsumeMagicToken(ctx context.Context, tokenHash string) (stri
 }
 
 const deleteItem = `-- name: DeleteItem :execrows
-DELETE FROM items WHERE items.id = ?1 AND items.wishlist_id IN (SELECT wishlists.id FROM wishlists WHERE wishlists.user_id = ?2)
-AND (?3 = 1 OR is_purchased = FALSE OR wishlist_id IN (
-    SELECT wishlists.id FROM wishlists WHERE wishlists.show_purchased_status = TRUE
-))
+UPDATE items SET deleted_at = CURRENT_TIMESTAMP
+WHERE items.id = ?1 AND items.deleted_at IS NULL
+AND items.wishlist_id IN (SELECT wishlists.id FROM wishlists WHERE wishlists.user_id = ?2)
+AND (?3 = 1 OR NOT EXISTS (SELECT 1 FROM purchases WHERE purchases.item_id = items.id)
+    OR wishlist_id IN (SELECT wishlists.id FROM wishlists WHERE wishlists.show_purchased_status = TRUE))
 `
 
 type DeleteItemParams struct {
@@ -223,6 +212,15 @@ func (q *Queries) DeleteMagicToken(ctx context.Context, tokenHash string) error 
 	return err
 }
 
+const deletePurchase = `-- name: DeletePurchase :exec
+DELETE FROM purchases WHERE id = ?
+`
+
+func (q *Queries) DeletePurchase(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, deletePurchase, id)
+	return err
+}
+
 const deleteWishlist = `-- name: DeleteWishlist :execrows
 DELETE FROM wishlists WHERE id = ? AND user_id = ?
 `
@@ -240,9 +238,85 @@ func (q *Queries) DeleteWishlist(ctx context.Context, arg DeleteWishlistParams) 
 	return result.RowsAffected()
 }
 
+const itemPurchases = `-- name: ItemPurchases :many
+SELECT id, item_id, quantity, buyer_token, buyer_name, store_name, order_number, purchased_at, version FROM purchases WHERE item_id = ?
+`
+
+func (q *Queries) ItemPurchases(ctx context.Context, itemID string) ([]Purchase, error) {
+	rows, err := q.db.QueryContext(ctx, itemPurchases, itemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Purchase{}
+	for rows.Next() {
+		var i Purchase
+		if err := rows.Scan(
+			&i.ID,
+			&i.ItemID,
+			&i.Quantity,
+			&i.BuyerToken,
+			&i.BuyerName,
+			&i.StoreName,
+			&i.OrderNumber,
+			&i.PurchasedAt,
+			&i.Version,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPurchases = `-- name: ListPurchases :many
+SELECT purchases.id, purchases.item_id, purchases.quantity, purchases.buyer_token, purchases.buyer_name, purchases.store_name, purchases.order_number, purchases.purchased_at, purchases.version FROM purchases JOIN items ON purchases.item_id = items.id
+WHERE items.wishlist_id = ? AND items.deleted_at IS NULL
+ORDER BY purchases.purchased_at DESC, purchases.id
+`
+
+func (q *Queries) ListPurchases(ctx context.Context, wishlistID string) ([]Purchase, error) {
+	rows, err := q.db.QueryContext(ctx, listPurchases, wishlistID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Purchase{}
+	for rows.Next() {
+		var i Purchase
+		if err := rows.Scan(
+			&i.ID,
+			&i.ItemID,
+			&i.Quantity,
+			&i.BuyerToken,
+			&i.BuyerName,
+			&i.StoreName,
+			&i.OrderNumber,
+			&i.PurchasedAt,
+			&i.Version,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ownedItem = `-- name: OwnedItem :one
-SELECT items.id, items.wishlist_id, items.title, items.url, items.image_url, items.price_cents, items.notes, items.tags, items.is_favorite, items.sort_order, items.is_purchased, items.buyer_name, items.store_name, items.order_number, items.buyer_token, items.purchased_at, items.created_at, items.updated_at, items.is_private FROM items JOIN wishlists ON items.wishlist_id = wishlists.id
-WHERE items.id = ?1 AND wishlists.user_id = ?2
+SELECT items.id, items.wishlist_id, items.title, items.url, items.image_url, items.price_cents, items.notes, items.tags, items.is_favorite, items.sort_order, items.created_at, items.updated_at, items.is_private, items.quantity, items.deleted_at FROM items JOIN wishlists ON items.wishlist_id = wishlists.id
+WHERE items.id = ?1 AND wishlists.user_id = ?2 AND items.deleted_at IS NULL
 `
 
 type OwnedItemParams struct {
@@ -264,15 +338,11 @@ func (q *Queries) OwnedItem(ctx context.Context, arg OwnedItemParams) (Item, err
 		&i.Tags,
 		&i.IsFavorite,
 		&i.SortOrder,
-		&i.IsPurchased,
-		&i.BuyerName,
-		&i.StoreName,
-		&i.OrderNumber,
-		&i.BuyerToken,
-		&i.PurchasedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.IsPrivate,
+		&i.Quantity,
+		&i.DeletedAt,
 	)
 	return i, err
 }
@@ -304,7 +374,7 @@ func (q *Queries) OwnedWishlist(ctx context.Context, arg OwnedWishlistParams) (W
 }
 
 const ownerItems = `-- name: OwnerItems :many
-SELECT id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, is_purchased, buyer_name, store_name, order_number, buyer_token, purchased_at, created_at, updated_at, is_private FROM items WHERE wishlist_id = ?
+SELECT id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, created_at, updated_at, is_private, quantity, deleted_at FROM items WHERE wishlist_id = ? AND deleted_at IS NULL
 ORDER BY is_favorite DESC, sort_order ASC, created_at DESC, id
 `
 
@@ -328,15 +398,11 @@ func (q *Queries) OwnerItems(ctx context.Context, wishlistID string) ([]Item, er
 			&i.Tags,
 			&i.IsFavorite,
 			&i.SortOrder,
-			&i.IsPurchased,
-			&i.BuyerName,
-			&i.StoreName,
-			&i.OrderNumber,
-			&i.BuyerToken,
-			&i.PurchasedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.IsPrivate,
+			&i.Quantity,
+			&i.DeletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -361,8 +427,9 @@ func (q *Queries) PruneMagicTokens(ctx context.Context) error {
 }
 
 const publicItem = `-- name: PublicItem :one
-SELECT items.id, items.wishlist_id, items.title, items.url, items.image_url, items.price_cents, items.notes, items.tags, items.is_favorite, items.sort_order, items.is_purchased, items.buyer_name, items.store_name, items.order_number, items.buyer_token, items.purchased_at, items.created_at, items.updated_at, items.is_private FROM items JOIN wishlists ON items.wishlist_id = wishlists.id
-WHERE items.id = ?1 AND wishlists.share_slug = ?2 AND items.is_private = FALSE
+SELECT items.id, items.wishlist_id, items.title, items.url, items.image_url, items.price_cents, items.notes, items.tags, items.is_favorite, items.sort_order, items.created_at, items.updated_at, items.is_private, items.quantity, items.deleted_at FROM items JOIN wishlists ON items.wishlist_id = wishlists.id
+WHERE items.id = ?1 AND wishlists.share_slug = ?2
+AND items.is_private = FALSE AND items.deleted_at IS NULL
 `
 
 type PublicItemParams struct {
@@ -384,22 +451,18 @@ func (q *Queries) PublicItem(ctx context.Context, arg PublicItemParams) (Item, e
 		&i.Tags,
 		&i.IsFavorite,
 		&i.SortOrder,
-		&i.IsPurchased,
-		&i.BuyerName,
-		&i.StoreName,
-		&i.OrderNumber,
-		&i.BuyerToken,
-		&i.PurchasedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.IsPrivate,
+		&i.Quantity,
+		&i.DeletedAt,
 	)
 	return i, err
 }
 
 const publicItems = `-- name: PublicItems :many
-SELECT id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, is_purchased, buyer_name, store_name, order_number, buyer_token, purchased_at, created_at, updated_at, is_private FROM items WHERE wishlist_id = ? AND is_private = FALSE
-ORDER BY is_purchased ASC, is_favorite DESC, sort_order ASC, created_at DESC, id
+SELECT id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, created_at, updated_at, is_private, quantity, deleted_at FROM items WHERE wishlist_id = ? AND deleted_at IS NULL AND is_private = FALSE
+ORDER BY is_favorite DESC, sort_order ASC, created_at DESC, id
 `
 
 func (q *Queries) PublicItems(ctx context.Context, wishlistID string) ([]Item, error) {
@@ -422,15 +485,11 @@ func (q *Queries) PublicItems(ctx context.Context, wishlistID string) ([]Item, e
 			&i.Tags,
 			&i.IsFavorite,
 			&i.SortOrder,
-			&i.IsPurchased,
-			&i.BuyerName,
-			&i.StoreName,
-			&i.OrderNumber,
-			&i.BuyerToken,
-			&i.PurchasedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.IsPrivate,
+			&i.Quantity,
+			&i.DeletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -466,6 +525,69 @@ func (q *Queries) PublicWishlist(ctx context.Context, shareSlug string) (Wishlis
 	return i, err
 }
 
+const purgeDeletedItems = `-- name: PurgeDeletedItems :exec
+DELETE FROM items WHERE deleted_at <= datetime('now', '-10 minutes')
+`
+
+func (q *Queries) PurgeDeletedItems(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, purgeDeletedItems)
+	return err
+}
+
+const recentlyDeletedItems = `-- name: RecentlyDeletedItems :many
+SELECT id, title, deleted_at FROM items
+WHERE wishlist_id = ? AND deleted_at > datetime('now', '-10 minutes')
+ORDER BY deleted_at DESC, id
+`
+
+type RecentlyDeletedItemsRow struct {
+	ID        string       `json:"id"`
+	Title     string       `json:"title"`
+	DeletedAt sql.NullTime `json:"deleted_at"`
+}
+
+func (q *Queries) RecentlyDeletedItems(ctx context.Context, wishlistID string) ([]RecentlyDeletedItemsRow, error) {
+	rows, err := q.db.QueryContext(ctx, recentlyDeletedItems, wishlistID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RecentlyDeletedItemsRow{}
+	for rows.Next() {
+		var i RecentlyDeletedItemsRow
+		if err := rows.Scan(&i.ID, &i.Title, &i.DeletedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const restoreItem = `-- name: RestoreItem :execrows
+UPDATE items SET deleted_at = NULL
+WHERE items.id = ?1 AND items.deleted_at > datetime('now', '-10 minutes')
+AND items.wishlist_id IN (SELECT wishlists.id FROM wishlists WHERE wishlists.user_id = ?2)
+`
+
+type RestoreItemParams struct {
+	ID      string `json:"id"`
+	OwnerID string `json:"owner_id"`
+}
+
+func (q *Queries) RestoreItem(ctx context.Context, arg RestoreItemParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, restoreItem, arg.ID, arg.OwnerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const rotateWishlist = `-- name: RotateWishlist :one
 UPDATE wishlists SET share_slug = ?, updated_at = CURRENT_TIMESTAMP
 WHERE id = ? AND user_id = ? RETURNING id, user_id, title, description, share_slug, show_purchased_status, reveal_buyer_details, created_at, updated_at
@@ -494,39 +616,12 @@ func (q *Queries) RotateWishlist(ctx context.Context, arg RotateWishlistParams) 
 	return i, err
 }
 
-const unclaimItem = `-- name: UnclaimItem :execrows
-UPDATE items SET is_purchased = FALSE, buyer_name = NULL, store_name = NULL, order_number = NULL,
-buyer_token = NULL, purchased_at = NULL, updated_at = CURRENT_TIMESTAMP
-WHERE items.id = ?1 AND items.wishlist_id IN (SELECT wishlists.id FROM wishlists WHERE wishlists.share_slug = ?2)
-AND is_private = FALSE AND is_purchased = TRUE AND (?3 = 1 OR buyer_token = ?4)
-`
-
-type UnclaimItemParams struct {
-	ID              string         `json:"id"`
-	Slug            string         `json:"slug"`
-	ConfirmOverride interface{}    `json:"confirm_override"`
-	Token           sql.NullString `json:"token"`
-}
-
-func (q *Queries) UnclaimItem(ctx context.Context, arg UnclaimItemParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, unclaimItem,
-		arg.ID,
-		arg.Slug,
-		arg.ConfirmOverride,
-		arg.Token,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const updateItem = `-- name: UpdateItem :one
 UPDATE items SET title = ?1, url = ?2, image_url = ?3,
 price_cents = ?4, notes = ?5, tags = ?6,
 is_favorite = ?7, sort_order = ?8, is_private = ?9,
-updated_at = CURRENT_TIMESTAMP
-WHERE items.id = ?10 AND items.wishlist_id IN (SELECT wishlists.id FROM wishlists WHERE wishlists.user_id = ?11) RETURNING id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, is_purchased, buyer_name, store_name, order_number, buyer_token, purchased_at, created_at, updated_at, is_private
+quantity = ?10, updated_at = CURRENT_TIMESTAMP
+WHERE items.id = ?11 AND items.deleted_at IS NULL AND items.wishlist_id IN (SELECT wishlists.id FROM wishlists WHERE wishlists.user_id = ?12) RETURNING id, wishlist_id, title, url, image_url, price_cents, notes, tags, is_favorite, sort_order, created_at, updated_at, is_private, quantity, deleted_at
 `
 
 type UpdateItemParams struct {
@@ -539,6 +634,7 @@ type UpdateItemParams struct {
 	IsFavorite bool           `json:"is_favorite"`
 	SortOrder  int64          `json:"sort_order"`
 	IsPrivate  bool           `json:"is_private"`
+	Quantity   int64          `json:"quantity"`
 	ID         string         `json:"id"`
 	OwnerID    string         `json:"owner_id"`
 }
@@ -554,6 +650,7 @@ func (q *Queries) UpdateItem(ctx context.Context, arg UpdateItemParams) (Item, e
 		arg.IsFavorite,
 		arg.SortOrder,
 		arg.IsPrivate,
+		arg.Quantity,
 		arg.ID,
 		arg.OwnerID,
 	)
@@ -569,15 +666,11 @@ func (q *Queries) UpdateItem(ctx context.Context, arg UpdateItemParams) (Item, e
 		&i.Tags,
 		&i.IsFavorite,
 		&i.SortOrder,
-		&i.IsPurchased,
-		&i.BuyerName,
-		&i.StoreName,
-		&i.OrderNumber,
-		&i.BuyerToken,
-		&i.PurchasedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.IsPrivate,
+		&i.Quantity,
+		&i.DeletedAt,
 	)
 	return i, err
 }
@@ -606,6 +699,29 @@ func (q *Queries) UpdateProfile(ctx context.Context, arg UpdateProfileParams) (U
 		&i.LastSignInAt,
 	)
 	return i, err
+}
+
+const updatePurchase = `-- name: UpdatePurchase :exec
+UPDATE purchases SET quantity = ?, buyer_name = ?, store_name = ?, order_number = ?, version = version + 1 WHERE id = ?
+`
+
+type UpdatePurchaseParams struct {
+	Quantity    int64          `json:"quantity"`
+	BuyerName   sql.NullString `json:"buyer_name"`
+	StoreName   sql.NullString `json:"store_name"`
+	OrderNumber sql.NullString `json:"order_number"`
+	ID          string         `json:"id"`
+}
+
+func (q *Queries) UpdatePurchase(ctx context.Context, arg UpdatePurchaseParams) error {
+	_, err := q.db.ExecContext(ctx, updatePurchase,
+		arg.Quantity,
+		arg.BuyerName,
+		arg.StoreName,
+		arg.OrderNumber,
+		arg.ID,
+	)
+	return err
 }
 
 const updateWishlist = `-- name: UpdateWishlist :one

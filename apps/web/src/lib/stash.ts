@@ -1,4 +1,18 @@
+export type Purchase = {
+  id?: string;
+  quantity: number;
+  version?: number;
+  purchased_at: string;
+  buyer_name?: string;
+  store_name?: string;
+  order_number?: string;
+};
+
 export type Item = {
+  quantity: number;
+  quantity_remaining?: number;
+  my_purchase_id?: string;
+  purchases?: Purchase[];
   id: string;
   title: string;
   url: string;
@@ -26,8 +40,9 @@ export type Wishlist = {
   reveal_buyer_details: boolean;
 };
 
-export type FullWishlist = Wishlist & { items: Item[] };
-export type SharedWishlist = Pick<Wishlist, 'title' | 'description'> & { items: Item[] };
+export type DeletedItem = Pick<Item, 'id' | 'title'> & { deleted_at: string };
+export type FullWishlist = Wishlist & { items: Item[]; recently_deleted: DeletedItem[] };
+export type SharedWishlist = Pick<Wishlist, 'title' | 'description' | 'show_purchased_status' | 'reveal_buyer_details'> & { items: Item[]; owner_preview?: boolean };
 export type Metadata = Pick<Item, 'title' | 'image_url' | 'price_cents'> & { suggested_title?: string; warning?: string };
 
 export class APIError extends Error {
@@ -65,4 +80,26 @@ export function isProductLink(raw: string) {
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 export function price(cents: number) {
   return dollars.format(cents / 100);
+}
+
+export function productDetailsResult(data: Metadata) {
+  const found = [data.title && 'name', data.image_url && 'image', data.price_cents !== null && 'price'].filter(Boolean);
+  return [found.length ? 'Found product details (' + found.join(', ') + ').' : '', data.warning].filter(Boolean).join(' ');
+}
+
+export function ownerPurchaseVisibility(showStatus: boolean, showDetails: boolean) {
+  if (!showStatus) return 'The wishlist owner can’t see purchase status or buyer details.';
+  if (!showDetails) return 'The wishlist owner can see what’s been purchased. Buyer and order details are hidden.';
+  return 'The wishlist owner can see what’s been purchased and any buyer, store, and order details you enter.';
+}
+
+export function comparableProductLink(raw: string) {
+  if (!isProductLink(raw)) return '';
+  const url = new URL(raw);
+  url.hash = '';
+  for (const key of [...url.searchParams.keys()]) {
+    if (key.toLowerCase().startsWith('utm_') || ['fbclid', 'gclid'].includes(key.toLowerCase())) url.searchParams.delete(key);
+  }
+  url.searchParams.sort();
+  return url.hostname + (url.port ? ':' + url.port : '') + url.pathname.replace(/\/$/, '') + url.search;
 }

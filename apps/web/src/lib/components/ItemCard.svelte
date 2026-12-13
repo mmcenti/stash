@@ -34,11 +34,20 @@
       </div>
     {/if}
     {#if item.notes}<p class="item-notes">{item.notes}</p>{/if}
-    {#if item.is_purchased}
+    <p class="item-notes">
+      {item.quantity} wanted{item.quantity_remaining === undefined ? '' : ' · ' + item.quantity_remaining + ' still available'}
+    </p>
+    {#if item.is_purchased || item.is_purchased_by_me || (owner && item.purchases?.length)}
       <div class="purchase-details">
-        <span class="purchase-label"><Check size={14} /> {item.is_purchased_by_me ? 'Purchased by You' : 'Purchased'}</span>
-        {#if owner && (item.buyer_name || item.store_name || item.order_number)}
-          <p>{[item.buyer_name, item.store_name, item.order_number && 'Order #' + item.order_number].filter(Boolean).join(' · ')}</p>
+        {#if item.is_purchased}<span class="purchase-label"><Check size={14} /> All purchased</span>{/if}
+        {#if item.is_purchased_by_me}
+          <p>You marked {item.purchases?.find((purchase) => purchase.id === item.my_purchase_id)?.quantity} purchased.</p>
+        {/if}
+        {#if owner}
+          {#each item.purchases ?? [] as purchase}
+            {@const details = [purchase.buyer_name, purchase.store_name, purchase.order_number && 'Order #' + purchase.order_number].filter(Boolean)}
+            {#if details.length}<p>{purchase.quantity} purchased · {details.join(' · ')}</p>{/if}
+          {/each}
         {/if}
       </div>
     {/if}

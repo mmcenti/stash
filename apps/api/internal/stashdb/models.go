@@ -10,25 +10,21 @@ import (
 )
 
 type Item struct {
-	ID          string         `json:"id"`
-	WishlistID  string         `json:"wishlist_id"`
-	Title       string         `json:"title"`
-	Url         sql.NullString `json:"url"`
-	ImageUrl    sql.NullString `json:"image_url"`
-	PriceCents  sql.NullInt64  `json:"price_cents"`
-	Notes       sql.NullString `json:"notes"`
-	Tags        sql.NullString `json:"tags"`
-	IsFavorite  bool           `json:"is_favorite"`
-	SortOrder   int64          `json:"sort_order"`
-	IsPurchased bool           `json:"is_purchased"`
-	BuyerName   sql.NullString `json:"buyer_name"`
-	StoreName   sql.NullString `json:"store_name"`
-	OrderNumber sql.NullString `json:"order_number"`
-	BuyerToken  sql.NullString `json:"buyer_token"`
-	PurchasedAt sql.NullTime   `json:"purchased_at"`
-	CreatedAt   time.Time      `json:"created_at"`
-	UpdatedAt   time.Time      `json:"updated_at"`
-	IsPrivate   bool           `json:"is_private"`
+	ID         string         `json:"id"`
+	WishlistID string         `json:"wishlist_id"`
+	Title      string         `json:"title"`
+	Url        sql.NullString `json:"url"`
+	ImageUrl   sql.NullString `json:"image_url"`
+	PriceCents sql.NullInt64  `json:"price_cents"`
+	Notes      sql.NullString `json:"notes"`
+	Tags       sql.NullString `json:"tags"`
+	IsFavorite bool           `json:"is_favorite"`
+	SortOrder  int64          `json:"sort_order"`
+	CreatedAt  time.Time      `json:"created_at"`
+	UpdatedAt  time.Time      `json:"updated_at"`
+	IsPrivate  bool           `json:"is_private"`
+	Quantity   int64          `json:"quantity"`
+	DeletedAt  sql.NullTime   `json:"deleted_at"`
 }
 
 type MagicToken struct {
@@ -36,6 +32,18 @@ type MagicToken struct {
 	UserID    string       `json:"user_id"`
 	ExpiresAt time.Time    `json:"expires_at"`
 	UsedAt    sql.NullTime `json:"used_at"`
+}
+
+type Purchase struct {
+	ID          string         `json:"id"`
+	ItemID      string         `json:"item_id"`
+	Quantity    int64          `json:"quantity"`
+	BuyerToken  sql.NullString `json:"buyer_token"`
+	BuyerName   sql.NullString `json:"buyer_name"`
+	StoreName   sql.NullString `json:"store_name"`
+	OrderNumber sql.NullString `json:"order_number"`
+	PurchasedAt time.Time      `json:"purchased_at"`
+	Version     int64          `json:"version"`
 }
 
 type User struct {

@@ -11,6 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/mmcenti/stash/apps/api/db/migrations"
+	"github.com/mmcenti/stash/apps/api/internal/stashdb"
 )
 
 func Open(ctx context.Context, filename string) (*sql.DB, error) {
@@ -32,6 +33,10 @@ func Open(ctx context.Context, filename string) (*sql.DB, error) {
 	if err := migrations.Apply(ctx, db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate SQLite: %w", err)
+	}
+	if err := stashdb.New(db).PurgeDeletedItems(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("purge expired deleted items: %w", err)
 	}
 	return db, nil
 }

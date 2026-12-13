@@ -194,21 +194,28 @@ func (a *App) sign(payload string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
+func (a *App) sessionUserID(r *http.Request) string {
+	parts := strings.Split(getCookie(r, sessionCookie), ".")
+	if len(parts) == 3 && hmac.Equal([]byte(parts[2]), []byte(a.sign(parts[0]+"."+parts[1]))) {
+		expires, err := strconv.ParseInt(parts[1], 10, 64)
+		if err == nil && time.Now().Unix() < expires {
+			return parts[0]
+		}
+	}
+	return ""
+}
+
 func (a *App) requireUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		parts := strings.Split(getCookie(r, sessionCookie), ".")
-		if len(parts) == 3 && hmac.Equal([]byte(parts[2]), []byte(a.sign(parts[0]+"."+parts[1]))) {
-			expires, err := strconv.ParseInt(parts[1], 10, 64)
-			if err == nil && time.Now().Unix() < expires {
-				user, err := a.q.UserByID(r.Context(), parts[0])
-				if err == nil {
-					next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, user)))
-					return
-				}
-				if !errors.Is(err, sql.ErrNoRows) {
-					databaseError(w, err)
-					return
-				}
+		if id := a.sessionUserID(r); id != "" {
+			user, err := a.q.UserByID(r.Context(), id)
+			if err == nil {
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, user)))
+				return
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				databaseError(w, err)
+				return
 			}
 		}
 		fail(w, 401, "UNAUTHENTICATED", "Sign in to open your wishlists.")

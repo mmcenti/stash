@@ -266,7 +266,7 @@ func TestPublicPurchaseOwnershipAndRotation(t *testing.T) {
 		}
 	}
 	var order string
-	if err := f.app.db.QueryRow("SELECT order_number FROM items WHERE id = ?", itemID).Scan(&order); err != nil || order != "secret-order" {
+	if err := f.app.db.QueryRow("SELECT order_number FROM purchases WHERE item_id = ?", itemID).Scan(&order); err != nil || order != "secret-order" {
 		t.Fatal("editing without an order number did not preserve the existing order")
 	}
 	status(t, f.request("DELETE", claimPath, "", nil), 409)
@@ -494,6 +494,9 @@ func TestInviteAndOwnerIsolation(t *testing.T) {
 	status(t, f.request("GET", "/api/app/wishlists/"+id, "", linda), 404)
 	status(t, f.request("PATCH", "/api/app/items/"+item, `{"title":"Mine"}`, linda), 404)
 	status(t, f.request("DELETE", "/api/app/items/"+item+"?force=true", "", linda), 404)
+	status(t, f.request("DELETE", "/api/app/items/"+item, "", owner), 204)
+	status(t, f.request("POST", "/api/app/items/"+item+"/restore", "", linda), 404)
+	status(t, f.request("POST", "/api/app/items/"+item+"/restore", "", owner), 204)
 	status(t, f.request("POST", "/api/app/wishlists", `{"title":"Linda’s list"}`, linda), 201)
 }
 
