@@ -1,7 +1,7 @@
 version: "2"
 sql:
   - schema: "../../packages/db/schema.sql"
-    queries: "stash_queries.sql"
+    queries: ["stash_queries.sql", "tracker_queries.sql"]
     engine: sqlite
     gen:
       go:

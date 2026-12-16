@@ -10,13 +10,13 @@ default_theme = COALESCE(sqlc.narg(default_theme), default_theme)
 WHERE id = sqlc.arg(id) RETURNING *;
 
 -- name: AddMagicToken :execrows
-INSERT INTO magic_tokens (token_hash, user_id, expires_at)
-SELECT CAST(sqlc.arg(token_hash) AS TEXT), sqlc.arg(user_id), datetime(CAST(sqlc.arg(expires_unix) AS INTEGER), 'unixepoch')
+INSERT INTO magic_tokens (token_hash, user_id, expires_at, redirect_path)
+SELECT CAST(sqlc.arg(token_hash) AS TEXT), sqlc.arg(user_id), datetime(CAST(sqlc.arg(expires_unix) AS INTEGER), 'unixepoch'), sqlc.narg(redirect_path)
 WHERE (SELECT count(*) FROM magic_tokens WHERE magic_tokens.user_id = sqlc.arg(user_id)) < 5;
 -- name: ConsumeMagicToken :one
 UPDATE magic_tokens SET used_at = CURRENT_TIMESTAMP
 WHERE token_hash = ? AND used_at IS NULL AND expires_at > CURRENT_TIMESTAMP
-RETURNING user_id;
+RETURNING user_id, redirect_path;
 -- name: PruneMagicTokens :exec
 DELETE FROM magic_tokens WHERE expires_at <= CURRENT_TIMESTAMP;
 -- name: DeleteMagicToken :exec

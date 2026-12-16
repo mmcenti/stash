@@ -28,10 +28,11 @@ type Item struct {
 }
 
 type MagicToken struct {
-	TokenHash string       `json:"token_hash"`
-	UserID    string       `json:"user_id"`
-	ExpiresAt time.Time    `json:"expires_at"`
-	UsedAt    sql.NullTime `json:"used_at"`
+	TokenHash    string         `json:"token_hash"`
+	UserID       string         `json:"user_id"`
+	ExpiresAt    time.Time      `json:"expires_at"`
+	UsedAt       sql.NullTime   `json:"used_at"`
+	RedirectPath sql.NullString `json:"redirect_path"`
 }
 
 type Purchase struct {
@@ -44,6 +45,43 @@ type Purchase struct {
 	OrderNumber sql.NullString `json:"order_number"`
 	PurchasedAt time.Time      `json:"purchased_at"`
 	Version     int64          `json:"version"`
+}
+
+type Tracker struct {
+	ID          string    `json:"id"`
+	InviteToken string    `json:"invite_token"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type TrackerItem struct {
+	ID                string         `json:"id"`
+	RecipientID       string         `json:"recipient_id"`
+	TrackerID         string         `json:"tracker_id"`
+	Title             string         `json:"title"`
+	Url               sql.NullString `json:"url"`
+	Store             sql.NullString `json:"store"`
+	OrderNumber       sql.NullString `json:"order_number"`
+	PriceCents        sql.NullInt64  `json:"price_cents"`
+	Status            string         `json:"status"`
+	StashItemID       sql.NullString `json:"stash_item_id"`
+	PurchasedByUserID sql.NullString `json:"purchased_by_user_id"`
+	CreatedAt         time.Time      `json:"created_at"`
+}
+
+type TrackerMember struct {
+	TrackerID string    `json:"tracker_id"`
+	UserID    string    `json:"user_id"`
+	JoinedAt  time.Time `json:"joined_at"`
+}
+
+type TrackerRecipient struct {
+	ID          string         `json:"id"`
+	TrackerID   string         `json:"tracker_id"`
+	Name        string         `json:"name"`
+	LeadUserID  sql.NullString `json:"lead_user_id"`
+	BudgetCents sql.NullInt64  `json:"budget_cents"`
+	Notes       sql.NullString `json:"notes"`
+	CreatedAt   time.Time      `json:"created_at"`
 }
 
 type User struct {

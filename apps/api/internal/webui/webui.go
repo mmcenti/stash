@@ -17,7 +17,7 @@ func Handler() http.Handler {
 }
 
 func FromFS(assets fs.FS) http.Handler {
-	clientRoutes := []string{"/w", "/app", "/admin", "/login"}
+	clientRoutes := []string{"/w", "/app", "/admin", "/login", "/tracker"}
 	sub, e := fs.Sub(assets, "assets")
 	if e != nil {
 		panic(e)
@@ -28,7 +28,9 @@ func FromFS(assets fs.FS) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/w/") {
+		isSharedWishlist := strings.HasPrefix(r.URL.Path, "/w/")
+		isTracker := r.URL.Path == "/tracker" || strings.HasPrefix(r.URL.Path, "/tracker/")
+		if isSharedWishlist || isTracker {
 			w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 		}
 		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
@@ -61,7 +63,7 @@ func FromFS(assets fs.FS) http.Handler {
 		if spa {
 			data, e := fs.ReadFile(sub, "200.html")
 			if e == nil {
-				if strings.HasPrefix(r.URL.Path, "/w/") {
+				if isSharedWishlist || isTracker {
 					data = bytes.Replace(data, []byte("<head>"), []byte(`<head><meta name="robots" content="noindex, nofollow">`), 1)
 				}
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")

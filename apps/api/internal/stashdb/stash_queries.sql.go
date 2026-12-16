@@ -67,19 +67,25 @@ func (q *Queries) AddItem(ctx context.Context, arg AddItemParams) (Item, error) 
 }
 
 const addMagicToken = `-- name: AddMagicToken :execrows
-INSERT INTO magic_tokens (token_hash, user_id, expires_at)
-SELECT CAST(?1 AS TEXT), ?2, datetime(CAST(?3 AS INTEGER), 'unixepoch')
+INSERT INTO magic_tokens (token_hash, user_id, expires_at, redirect_path)
+SELECT CAST(?1 AS TEXT), ?2, datetime(CAST(?3 AS INTEGER), 'unixepoch'), ?4
 WHERE (SELECT count(*) FROM magic_tokens WHERE magic_tokens.user_id = ?2) < 5
 `
 
 type AddMagicTokenParams struct {
-	TokenHash   string `json:"token_hash"`
-	UserID      string `json:"user_id"`
-	ExpiresUnix int64  `json:"expires_unix"`
+	TokenHash    string         `json:"token_hash"`
+	UserID       string         `json:"user_id"`
+	ExpiresUnix  int64          `json:"expires_unix"`
+	RedirectPath sql.NullString `json:"redirect_path"`
 }
 
 func (q *Queries) AddMagicToken(ctx context.Context, arg AddMagicTokenParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, addMagicToken, arg.TokenHash, arg.UserID, arg.ExpiresUnix)
+	result, err := q.db.ExecContext(ctx, addMagicToken,
+		arg.TokenHash,
+		arg.UserID,
+		arg.ExpiresUnix,
+		arg.RedirectPath,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -171,14 +177,19 @@ func (q *Queries) AddWishlist(ctx context.Context, arg AddWishlistParams) (Wishl
 const consumeMagicToken = `-- name: ConsumeMagicToken :one
 UPDATE magic_tokens SET used_at = CURRENT_TIMESTAMP
 WHERE token_hash = ? AND used_at IS NULL AND expires_at > CURRENT_TIMESTAMP
-RETURNING user_id
+RETURNING user_id, redirect_path
 `
 
-func (q *Queries) ConsumeMagicToken(ctx context.Context, tokenHash string) (string, error) {
+type ConsumeMagicTokenRow struct {
+	UserID       string         `json:"user_id"`
+	RedirectPath sql.NullString `json:"redirect_path"`
+}
+
+func (q *Queries) ConsumeMagicToken(ctx context.Context, tokenHash string) (ConsumeMagicTokenRow, error) {
 	row := q.db.QueryRowContext(ctx, consumeMagicToken, tokenHash)
-	var user_id string
-	err := row.Scan(&user_id)
-	return user_id, err
+	var i ConsumeMagicTokenRow
+	err := row.Scan(&i.UserID, &i.RedirectPath)
+	return i, err
 }
 
 const deleteItem = `-- name: DeleteItem :execrows

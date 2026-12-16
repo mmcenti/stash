@@ -62,6 +62,17 @@ func (a *App) Routes(frontend http.Handler) http.Handler {
 		r.Post("/items/{id}/restore", a.restoreItem)
 		r.Post("/scrape", a.scrape)
 	})
+	r.Route("/api/tracker", func(r chi.Router) {
+		r.Use(a.requireUser)
+		r.Get("/", a.withTracker(getTracker))
+		r.Post("/recipients", a.withTracker(saveTrackerRecipient))
+		r.Patch("/recipients/{id}", a.withTracker(saveTrackerRecipient))
+		r.Delete("/recipients/{id}", a.withTracker(deleteTrackerRecipient))
+		r.Post("/items", a.withTracker(saveTrackerItem))
+		r.Patch("/items/{id}", a.withTracker(saveTrackerItem))
+		r.Delete("/items/{id}", a.withTracker(deleteTrackerItem))
+		r.Post("/join/{invite_token}", a.joinTracker)
+	})
 	r.Route("/api/w/{slug}", func(r chi.Router) {
 		r.Get("/", a.publicWishlist)
 		r.Post("/items/{id}/purchase", a.purchase)

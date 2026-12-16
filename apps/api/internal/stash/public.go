@@ -206,6 +206,9 @@ func (a *App) purchase(w http.ResponseWriter, r *http.Request) {
 			ID: uuid.NewString(), ItemID: item.ID, Quantity: quantity, BuyerToken: nullable(token),
 			BuyerName: mine.BuyerName, StoreName: mine.StoreName, OrderNumber: mine.OrderNumber,
 		})
+		if err == nil {
+			err = syncTrackerPurchase(ctx, q, a.sessionUserID(r), list, item, mine)
+		}
 	} else {
 		err = q.UpdatePurchase(ctx, stashdb.UpdatePurchaseParams{
 			ID: mine.ID, Quantity: quantity, BuyerName: mine.BuyerName, StoreName: mine.StoreName, OrderNumber: mine.OrderNumber,

@@ -491,6 +491,7 @@
   <Brand />
   {#if user}
     <div class="header-actions">
+      <a class="button button-ghost px-2" href="/tracker"><span class="hidden min-[400px]:inline-flex"><Gift size={17} /></span> Gift Tracker</a>
       <Button variant="ghost" aria-label="Invite someone" onclick={openInvite}><UserPlus size={17} /> <span class="desktop-label">Invite someone</span></Button>
       <ProfileMenu {user} onupdate={(profile) => { user = profile; notify('Profile saved.'); }} onsignout={logout} />
     </div>

@@ -52,14 +52,14 @@ func (a *App) Seed(ctx context.Context, emails string) error {
 	return nil
 }
 
-func (a *App) issueLink(ctx context.Context, u stashdb.User, copy emailCopy) error {
+func (a *App) issueLink(ctx context.Context, u stashdb.User, copy emailCopy, redirect string) error {
 	raw := rand.Text()
 	hash := tokenHash(raw)
 	if err := a.q.PruneMagicTokens(ctx); err != nil {
 		return err
 	}
 	count, err := a.q.AddMagicToken(ctx, stashdb.AddMagicTokenParams{
-		TokenHash: hash, UserID: u.ID, ExpiresUnix: time.Now().Add(magicAge).Unix(),
+		TokenHash: hash, UserID: u.ID, ExpiresUnix: time.Now().Add(magicAge).Unix(), RedirectPath: nullable(redirect),
 	})
 	if err != nil || count == 0 {
 		return err
@@ -74,7 +74,8 @@ func (a *App) issueLink(ctx context.Context, u stashdb.User, copy emailCopy) err
 
 func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Email string `json:"email"`
+		Email    string `json:"email"`
+		Redirect string `json:"redirect"`
 	}
 	if !decode(w, r, &input, false) {
 		return
@@ -84,9 +85,13 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		invalid(w, "Enter a valid email address.")
 		return
 	}
+	if input.Redirect != "" && !validTrackerRedirect(input.Redirect) {
+		invalid(w, "Open the tracker invite link to sign in.")
+		return
+	}
 	user, err := a.q.UserByEmail(r.Context(), email)
 	if err == nil {
-		if err := a.issueLink(r.Context(), user, signInEmail); err != nil {
+		if err := a.issueLink(r.Context(), user, signInEmail, input.Redirect); err != nil {
 			mailFailure(err)
 		}
 	} else if errors.Is(err, sql.ErrNoRows) {
@@ -122,7 +127,7 @@ func (a *App) invite(w http.ResponseWriter, r *http.Request) {
 		databaseError(w, err)
 		return
 	}
-	if err := a.issueLink(r.Context(), user, inviteEmail); err != nil {
+	if err := a.issueLink(r.Context(), user, inviteEmail, ""); err != nil {
 		mailFailure(err)
 		fail(w, 502, "MAIL_FAILED", "The account was added, but the email couldn’t be sent. Try again.")
 		return
@@ -170,7 +175,7 @@ func (a *App) verify(w http.ResponseWriter, r *http.Request) {
 		showVerify(w, "", 400)
 		return
 	}
-	id, err := a.q.ConsumeMagicToken(r.Context(), tokenHash(raw))
+	link, err := a.q.ConsumeMagicToken(r.Context(), tokenHash(raw))
 	if errors.Is(err, sql.ErrNoRows) {
 		showVerify(w, "", 400)
 		return
@@ -179,13 +184,17 @@ func (a *App) verify(w http.ResponseWriter, r *http.Request) {
 		databaseError(w, err)
 		return
 	}
-	if _, err := a.db.ExecContext(r.Context(), "UPDATE users SET last_sign_in_at = CURRENT_TIMESTAMP WHERE id = ?", id); err != nil {
+	if _, err := a.db.ExecContext(r.Context(), "UPDATE users SET last_sign_in_at = CURRENT_TIMESTAMP WHERE id = ?", link.UserID); err != nil {
 		databaseError(w, err)
 		return
 	}
-	payload := id + "." + strconv.FormatInt(time.Now().Add(sessionAge).Unix(), 10)
+	payload := link.UserID + "." + strconv.FormatInt(time.Now().Add(sessionAge).Unix(), 10)
 	setCookie(w, sessionCookie, payload+"."+a.sign(payload), sessionAge)
-	http.Redirect(w, r, "/app", http.StatusSeeOther)
+	destination := "/app"
+	if validTrackerRedirect(link.RedirectPath.String) {
+		destination = link.RedirectPath.String
+	}
+	http.Redirect(w, r, destination, http.StatusSeeOther)
 }
 
 func (a *App) sign(payload string) string {
